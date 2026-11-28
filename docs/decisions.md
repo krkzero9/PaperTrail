@@ -2,6 +2,44 @@
 
 Newest first. Calibration results on practice go here too (Prompt 6).
 
+## 2026-11-28 — Prompts 6–8: accusations, dashboard, 2FA, runbook, rehearsal
+
+**Gemini:** connected (key from the hackathon project). The 2.5 models are closed to new users; now tier 1
+`gemini-3.5-flash-lite` (documents), tier 2 `gemini-3.5-flash` (judge), tier 3 `gemini-3.1-pro-preview`
+(accusation reasoning only), tier 4 `gemini-3.5-flash` + high thinking (second opinion when tier 2 is unsure or
+disagrees with the rules). Thinking capped per tier (tier 1/2 trivial call: 142 -> 9 output tokens).
+Bug found: high thinking hit the 1,024-token limit and truncated the JSON in 27 of 31 escalations, silently keeping
+the tier 2 answer; limit raised to 8,192 and failures are now recorded on the case. Identical model requests are
+cached (`app.llm_cache`).
+
+**Documents:** 2nd practice plan (14 units, human-authorised) -> 297 documents total for 40 entries, all verified;
+PaperTrail practice budget now fully used (40/40). 287/297 read in code, 10 images/scanned PDFs by Flash-Lite
+(owner tables included). New generic finding: *concealment*: two vouchers for the same order and amount whose
+invoice numbers differ by an added suffix (duplicate check "clear"). It moved Mei P. Hartson to knowing.
+
+**Verdicts on practice (rules + model agree on all 8):** Kofi D. Mercombe, Clara N. Merwell, Robert E. Langman,
+Kenji D. Oakley, Mateo Y. Thornley, Mei P. Hartson, Leslie K. Dunman, Mateo D. Garwick. The model says knowing for
+Cyrus C. Halworth, Laura E. Winwood and three payees, but the documents do not show benefit or a payee the person set
+up, so they stay unclear (the model weighs evidence, it cannot create it). Practice has 6 culprits, so at least 2 of
+the 8 are expected to be wrong; weakest: Robert E. Langman / Mateo Y. Thornley (2 small self-approved own expense
+claims) and Mateo D. Garwick (splitting, 41 %). **Not yet calibrated against accuse feedback: no practice accusation
+has been sent** (needs a human Approve in the dashboard; run the calibration report afterwards:
+`POST /accuse/practice/calibration/write`).
+
+**Drafts:** cite <= 25 focused entries (key-finding entries first) and <= 20 held documents; reasoning by Pro
+(~1,400 chars), template fallback without a model.
+
+**Safety gate:** approval = one-time token from the dashboard + typed full name + (final) dashboard Origin and
+`X-PaperTrail-UI` header + 2FA session when `auth.enabled`. PBC plan execution also needs the 2FA session.
+
+**Security pass (local, Aikido still to be connected on its platform):** npm audit 0, pip-audit 0 after upgrading
+pip (only pip itself had advisories), no secrets in git history, `.env` ignored, no eval/shell/pickle/unsafe HTML;
+document previews: HTML in a sandboxed iframe with `CSP: sandbox`, PDFs/images with `default-src 'none'`.
+
+**Rehearsal (practice, reset with document cache kept):** pipeline 9 s, investigation 148 s, total under 3 min
+(target 30 min). Model cost for a full practice investigation from scratch ~$0.25 (judge $0.04 + reasoning $0.20);
+total Gemini spend today ~$1.37 including all experiments.
+
 ## 2026-11-28 — Prompts 4–5: documents, reading, verdicts
 
 **PBC spend (practice):** PaperTrail spent 26 units (plan `plan-bd7b741ad668b746`, approved by a human, one ID

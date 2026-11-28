@@ -4,7 +4,7 @@ import logging
 
 from fastapi import FastAPI
 
-from papertrail.web import admin, cases, docs, screening, suspects
+from papertrail.web import accuse, admin, auth, cases, docs, screening, suspects
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -15,6 +15,8 @@ app.include_router(screening.router)
 app.include_router(suspects.router)
 app.include_router(docs.router)
 app.include_router(cases.router)
+app.include_router(accuse.router)
+app.include_router(auth.router)
 
 
 @app.get("/health")
