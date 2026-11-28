@@ -15,6 +15,7 @@ from papertrail.db import APP_SCHEMA, Database
 from papertrail.docs.pbc_client import PbcClient, PbcError, units_spent
 from papertrail.docs.service import PlanNotFound, execute_plan, list_documents, make_plan
 from papertrail.scoring.service import NotScreened
+from papertrail.web.auth import require_reviewer
 from papertrail.web.deps import db_dep, settings_dep
 
 router = APIRouter(tags=["documents"])
@@ -39,7 +40,7 @@ def plan(dataset: str, max_units: int | None = Query(None, ge=0), person: list[s
 
 @router.post("/docs/{dataset}/plans/{plan_id}/execute")
 def execute(dataset: str, plan_id: str, confirm: bool = False, settings: Settings = Depends(settings_dep),
-            db: Database = Depends(db_dep)) -> dict:
+            db: Database = Depends(db_dep), user: str = Depends(require_reviewer)) -> dict:
     """Spend metered units: request the documents of exactly the entries in this plan (minus any already held)."""
     name = _ds(dataset)
     if not confirm:
@@ -91,5 +92,8 @@ def document_file(dataset: str, document_id: str, settings: Settings = Depends(s
     if root not in path.parents or not path.is_file():
         raise HTTPException(404, "document not available")
     ctype = row[2] or mimetypes.guess_type(row[1] or "")[0] or "application/octet-stream"
-    return FileResponse(path, media_type=ctype, filename=row[1],
-                        headers={"Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff"})
+    # HTML documents are untrusted markup: no scripts, no forms, no same-origin access. PDFs/images need the
+    # browser viewer, so they only get nosniff and a no-network policy.
+    csp = "sandbox" if "html" in ctype else "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; object-src 'self'"
+    return FileResponse(path, media_type=ctype, filename=row[1], content_disposition_type="inline",
+                        headers={"Content-Security-Policy": csp, "X-Content-Type-Options": "nosniff"})

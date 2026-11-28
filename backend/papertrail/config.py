@@ -34,6 +34,7 @@ class Secrets(BaseSettings):
     gemini_api_key: SecretStr = SecretStr("")
     vonage_api_key: SecretStr = SecretStr("")
     vonage_api_secret: SecretStr = SecretStr("")
+    papertrail_reviewers: SecretStr = SecretStr("")   # "Name:+49...,Name2:+44..." (2FA phones, personal data)
 
 
 class ApiConfig(BaseModel):
@@ -90,8 +91,25 @@ class LlmConfig(BaseModel):
     prices_per_million: dict[str, dict[str, float]] = Field(default_factory=dict)   # USD estimate {model: {in, out}}
     max_output_tokens: dict[str, int] = Field(default_factory=dict)
     timeout_seconds: float = 60
-    judge_escalate_below: float = 0.7      # tier 2 confidence below this goes to tier 3
+    thinking_level: dict[str, str] = Field(default_factory=dict)   # per tier: minimal|low|medium|high ('' = model default)
+    judge_escalate_below: float = 0.7      # tier 2 confidence below this gets a second opinion
+    escalation_tier: int = 3               # which tier gives the second opinion (config: tier 2b = flash + more thinking)
     max_doc_chars: int = 6000              # text sent to tier 1 for a document parsed only partly in code
+
+
+class AccuseConfig(BaseModel):
+    # only 'knowing' cases at/above this confidence get drafts; final value is calibrated on practice
+    min_confidence: dict[str, float] = Field(default_factory=dict)
+    default_min_confidence: float = 0.8
+    max_entries: int = 25          # entries cited per accusation: focused beats exhaustive (entries_matched/cited)
+    # browser origins of the dashboard: final submissions must come from one of these with X-PaperTrail-UI
+    ui_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"])
+
+
+class AuthConfig(BaseModel):
+    enabled: bool = False            # turn on once VONAGE_* and PAPERTRAIL_REVIEWERS are in .env
+    brand: str = "PaperTrail"
+    secure_cookie: bool = False      # true when served over https
 
 
 class ProfileConfig(BaseModel):
@@ -112,6 +130,8 @@ class Settings(BaseModel):
     pbc: PbcConfig = Field(default_factory=PbcConfig)
     profile: ProfileConfig = Field(default_factory=ProfileConfig)
     llm: LlmConfig = Field(default_factory=LlmConfig)
+    accuse: AccuseConfig = Field(default_factory=AccuseConfig)
+    auth: AuthConfig = Field(default_factory=AuthConfig)
     secrets: Secrets = Field(default_factory=Secrets)
 
     def resolved(self) -> "Settings":

@@ -10,6 +10,7 @@ import respx
 from pydantic import SecretStr
 
 from papertrail.cases.judge import tier0_verdict
+from test_screening import planted  # noqa: F401
 from papertrail.llm.extract_code import parse_csv, parse_html
 from papertrail.llm.models import GEMINI_URL, GeminiModel, ModelUnavailable, token_totals
 
@@ -106,3 +107,38 @@ def test_tier0_leaving_contradiction_is_innocent():
     s["signals"][0]["explanation"] = "had final pay in 2025-07 but was paid later"
     v = tier0_verdict(s, [_f("benefit", "strong", "E1"), _f("contradiction", "medium", "E1")])
     assert v.verdict == "innocent"
+
+
+def test_concealment_altered_invoice_number(planted, settings, db):  # noqa: F811
+    """Two vouchers, same order + amount, invoice number with an added suffix -> strong concealment finding."""
+    from papertrail.cases.evidence import findings_for
+    from papertrail.db import APP_SCHEMA
+    with db.write() as con:
+        con.execute(f"""CREATE TABLE IF NOT EXISTS {APP_SCHEMA}.doc_facts (dataset VARCHAR, document_id VARCHAR, sha256 VARCHAR,
+                        tier INTEGER, model VARCHAR, status VARCHAR, facts_json VARCHAR, extracted_at TIMESTAMP,
+                        PRIMARY KEY (dataset, document_id, sha256))""")
+        for doc, entry, inv in (("V1", "E1", "A100"), ("V2", "E2", "A100/2")):
+            con.execute(f"INSERT INTO {APP_SCHEMA}.documents VALUES ('acme', ?, [?], 'ap_voucher.html', 'text/html', 1, ?, '', '/x', true, current_timestamp)",
+                        [doc, entry, doc])
+            facts = {"doc_type": "ap_voucher", "title": "", "tables": [], "ids": {}, "amounts": [], "text": "",
+                     "fields": {"Supplier invoice": inv, "Purchase order": "PO-1", "Invoice amount": "9,246.00",
+                                "Duplicate check result": "clear"}}
+            con.execute(f"INSERT INTO {APP_SCHEMA}.doc_facts VALUES ('acme', ?, ?, 0, '', 'ok', ?, current_timestamp)",
+                        [doc, doc, json.dumps(facts)])
+    r = findings_for(db, "acme", "U1001", "Mia Example", ["E1", "E2"])
+    conc = [f for f in r["findings"] if f["kind"] == "concealment"]
+    assert len(conc) == 1 and conc[0]["entry_id"] == "E2" and conc[0]["strength"] == "strong" and "A100/2" in conc[0]["text"]
+
+
+@respx.mock
+def test_identical_model_request_is_cached(settings, db):
+    settings.secrets.gemini_api_key = SecretStr("test-key")
+    settings.llm.models = {"tier2": "m-mid"}
+    route = respx.post(GEMINI_URL.format(model="m-mid")).mock(
+        return_value=httpx.Response(200, json=_gemini_reply({"verdict": "unclear", "confidence": 0.5})))
+    m = GeminiModel(settings, db, "acme", client=httpx.Client())
+    a = m.generate_json(tier=2, step="judge", system="s", prompt="same", schema={"type": "object"})
+    b = m.generate_json(tier=2, step="judge", system="s", prompt="same", schema={"type": "object"})
+    assert route.call_count == 1 and a.data == b.data and b.tokens_in == 0
+    st = token_totals(db, "acme")["steps"][0]
+    assert st["cached"] == 1 and st["errors"] == 0 and st["tokens_in"] == 120

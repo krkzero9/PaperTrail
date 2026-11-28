@@ -78,12 +78,29 @@ profile:
 llm:
   # tier 1 = extract fields from one document, tier 2 = judge one suspect, tier 3 = hard cases + reasoning text.
   # Swap names here only (no code change). Prices are USD per million tokens, estimates for the cost column.
-  models: {tier1: gemini-2.5-flash-lite, tier2: gemini-2.5-flash, tier3: gemini-2.5-pro}
-  prices_per_million:
-    gemini-2.5-flash-lite: {in: 0.10, out: 0.40}
-    gemini-2.5-flash: {in: 0.30, out: 2.50}
-    gemini-2.5-pro: {in: 1.25, out: 10.0}
-  max_output_tokens: {tier1: 1024, tier2: 1024, tier3: 2048}
+  models: {tier1: gemini-3.5-flash-lite, tier2: gemini-3.5-flash, tier3: gemini-3.1-pro-preview, tier4: gemini-3.5-flash}
+  prices_per_million:   # estimates only (check the Gemini pricing page); used for the cost column
+    gemini-3.5-flash-lite: {in: 0.10, out: 0.40}
+    gemini-3.5-flash: {in: 0.30, out: 2.50}
+    gemini-3.1-pro-preview: {in: 2.00, out: 12.0}
+  max_output_tokens: {tier1: 2048, tier2: 2048, tier3: 4096, tier4: 8192}   # includes thinking tokens
+  # thinking budget per tier: extraction needs none, the judge a little, hard cases/reasoning more
+  thinking_level: {tier1: minimal, tier2: low, tier3: low, tier4: high}
   timeout_seconds: 60
   judge_escalate_below: 0.7
+  # second opinion on unsure/disagreeing judgements: flash with high thinking (tier4) instead of Pro;
+  # Pro (tier3) is kept for the accusation reasoning text only. On practice: same 8 'knowing' cases, judge cost
+  # $0.04 instead of ~$0.40; 2 people moved innocent -> unclear (neither is accused either way).
+  escalation_tier: 4
   max_doc_chars: 6000
+
+accuse:
+  # drafts only for 'knowing' cases at/above this confidence (final: set from the practice calibration)
+  min_confidence: {practice: 0.8, final: 0.9}
+  ui_origins: ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+auth:
+  # Vonage Verify 2FA for review/approve/withdraw. Needs VONAGE_API_KEY, VONAGE_API_SECRET and
+  # PAPERTRAIL_REVIEWERS="Name:+49..." in .env. Keep true for the final (runbook step 0).
+  enabled: false
+  brand: PaperTrail

@@ -46,7 +46,7 @@ JUDGE_SCHEMA = {
     "required": ["verdict", "confidence", "key_findings", "scheme"],
 }
 
-BYPASS_KINDS = {"override", "self_control"}
+BYPASS_KINDS = {"override", "self_control", "concealment"}
 # roles where the person only received money or is only related by name: never "handled" the entry
 PASSIVE_ROLE = re.compile(r"(?i)payee|paid_after|recipient|beneficiar|shares|surname|declared|related|uninvolved")
 # signal families that mean money left to a party that should not be paid (fictitious / shell / duplicate)
@@ -75,7 +75,8 @@ def tier0_verdict(suspect: dict, findings: list[dict]) -> Verdict:
     benefit_knowing = [(i, f) for i, f in benefit if f["entry_id"] in own_entries or f["entry_id"] in bypass_entries]
     # a bypass is knowing when money left on that entry to a party the person set up or that should not be paid
     scheme = [(i, f) for i, f in bypass if f["entry_id"] in ({k["entry_id"] for _, k in keyed} | money_out_entries)
-              or f["kind"] == "alteration"]
+              or f["kind"] == "alteration"
+              or (f["kind"] == "concealment" and f["entry_id"] in own_entries)]
     # a "had not left" document only contradicts signals that claim the person had left
     leaving_entries = {e for s in suspect["signals"] if LEAVING.search(s["explanation"]) for e in s["entry_ids"]}
     contradicted = {f["entry_id"] for f in findings if f["kind"] == "contradiction"} & leaving_entries
@@ -122,7 +123,8 @@ def compact_summary(suspect: dict, findings: list[dict], max_findings: int = 14)
         "independent_signals": suspect["independent_signals"],
         "document_findings": [{"i": i, "kind": findings[i]["kind"], "strength": findings[i]["strength"],
                                "entry": findings[i]["entry_id"], "text": findings[i]["text"][:220]} for i in idx_f],
-        "others_on_these_entries": [c.get("summary", c.get("name", ""))[:160] for c in suspect.get("cleared_nearby", [])[:4]],
+        "others_on_these_entries": [f"{c.get('name', '')} ({c.get('title', '')}): {c.get('reason', '')}"[:200]
+                                    for c in suspect.get("cleared_nearby", [])[:4]],
     }
 
 
@@ -163,9 +165,13 @@ def build_cases(settings: Settings, db: Database, dataset: str, model: JsonModel
                 model_out, model_name, tier_used = r.data, r.model, 2
                 if (r.data.get("confidence", 0) < settings.llm.judge_escalate_below
                         or r.data.get("verdict") != t0.verdict):
-                    r3 = m.generate_json(tier=3, step="judge_escalated", system=JUDGE_SYSTEM, prompt=prompt,
-                                         schema=JUDGE_SCHEMA, case=s["person_id"])
-                    model_out, model_name, tier_used = r3.data, r3.model, 3
+                    try:
+                        r3 = m.generate_json(tier=settings.llm.escalation_tier, step="judge_escalated", system=JUDGE_SYSTEM,
+                                             prompt=prompt, schema=JUDGE_SCHEMA, case=s["person_id"])
+                        model_out, model_name, tier_used = r3.data, r3.model, settings.llm.escalation_tier
+                    except ModelUnavailable as e:   # keep tier 2, but say so on the case
+                        model_out = {**model_out, "escalation_failed": str(e)[:200]}
+                        log.warning("escalation failed for %s: %s", s["person_id"], e)
             except ModelUnavailable as e:
                 log.info("judge model unavailable for %s: %s", s["person_id"], e)
         verdict, conf = t0.verdict, t0.confidence

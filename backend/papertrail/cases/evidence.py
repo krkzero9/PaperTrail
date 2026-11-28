@@ -29,6 +29,8 @@ RECEIVER_LABEL = re.compile(r"(?i)(beneficiary|account holder|holder|payee|paid 
 ACCOUNT_LABEL = re.compile(r"(?i)(account|iban|remittance)")
 ADDRESS_LABEL = re.compile(r"(?i)address")
 KEYED_ACCOUNT = re.compile(r"(?i)(account|bank|iban|beneficiary).*(entered|keyed|changed|set up|typed).*\bby\b")
+INVOICE_LABEL = re.compile(r"(?i)^(supplier )?invoice( no\.?| number)?$")
+ORDER_LABEL = re.compile(r"(?i)^purchase order|^order( no\.?| number)?$|^po( no\.?)?$")
 OVERRIDE = re.compile(r"(?i)\b(override|overrid\w+|bypass\w*|manual(ly)? (route|approval|keyed|entered)|exception)\b")
 CONTACT_TABLE = re.compile(r"(?i)(contact|relationship|relative|family|emergency|next of kin)")
 OWNER_TABLE = re.compile(r"(?i)(holding|share|owner|director|officer)")
@@ -202,6 +204,26 @@ def findings_for(db: Database, dataset: str, person_id: str, name: str, entry_id
             if re.search(r"(?i)leave date|termination date|left on", k) and _empty(v) and f.get("Person ID"):
                 add("contradiction", "medium", d, f"{d['doc_type']}: {f.get('Employee') or f.get('Name')} has {k} = {v}: "
                     "records show they had not left")
+
+    # concealment: two vouchers for the same order and amount whose invoice numbers differ only by an added
+    # suffix (the duplicate check passes because the number was altered) - one of them on the person's entries
+    vouchers = []
+    for d in docs:
+        f = d["fields"]
+        inv = next((v for k, v in f.items() if INVOICE_LABEL.search(k) and not _empty(v)), None)
+        order = next((v for k, v in f.items() if ORDER_LABEL.search(k) and not _empty(v)), None)
+        amt = next((v for k, v in f.items() if re.search(r"(?i)invoice amount|amount|total", k) and not _empty(v)), None)
+        if inv and order and amt and d["entries"]:
+            vouchers.append((d, inv.strip(), order.strip(), re.sub(r"[^\d.]", "", amt)))
+    for d1, inv1, o1, a1 in vouchers:
+        for d2, inv2, o2, a2 in vouchers:
+            if d1 is d2 or o1 != o2 or a1 != a2 or inv1 == inv2 or not inv2.startswith(inv1):
+                continue
+            if re.fullmatch(r"[\s/_.-]*[A-Za-z0-9]{1,3}", inv2[len(inv1):]):
+                check = next((f"{k} = {v}" for k, v in d2["fields"].items() if re.search(r"(?i)duplicate", k)), "")
+                add("concealment", "strong", d2,
+                    f"{d2['doc_type']}: invoice {inv2} repeats invoice {inv1} (same order {o1}, same amount {a1}) "
+                    f"with an added suffix{'; ' + check if check else ''}", d2["entries"][0])
 
     # self control: same person performs two control steps on one entry in the documents
     for e, acts in actions_by_entry.items():
