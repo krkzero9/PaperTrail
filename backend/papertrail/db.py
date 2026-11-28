@@ -68,6 +68,17 @@ _APP_DDL = [
     f"""CREATE TABLE IF NOT EXISTS {APP_SCHEMA}.rule_runs (
         dataset VARCHAR, rule_id VARCHAR, status VARCHAR, hits INTEGER, duration_ms INTEGER, reason VARCHAR,
         meta_json VARCHAR, run_at TIMESTAMP, PRIMARY KEY (dataset, rule_id))""",
+    # PBC cache: one row per transaction ID ever requested (never requested twice), plus the documents
+    f"""CREATE TABLE IF NOT EXISTS {APP_SCHEMA}.pbc_requested (
+        dataset VARCHAR, transaction_id VARCHAR, request_id VARCHAR, status VARCHAR, n_documents INTEGER,
+        document_ids VARCHAR[], unavailable_json VARCHAR, requested_at TIMESTAMP, PRIMARY KEY (dataset, transaction_id))""",
+    f"""CREATE TABLE IF NOT EXISTS {APP_SCHEMA}.documents (
+        dataset VARCHAR, document_id VARCHAR, transaction_ids VARCHAR[], filename VARCHAR, content_type VARCHAR,
+        bytes BIGINT, sha256 VARCHAR, download_path VARCHAR, local_path VARCHAR, verified BOOLEAN, fetched_at TIMESTAMP,
+        PRIMARY KEY (dataset, document_id))""",
+    f"""CREATE TABLE IF NOT EXISTS {APP_SCHEMA}.doc_plans (
+        plan_id VARCHAR PRIMARY KEY, dataset VARCHAR, transaction_ids VARCHAR[], units INTEGER, payload_json VARCHAR,
+        created_at TIMESTAMP, executed_at TIMESTAMP, result_json VARCHAR)""",
     f"""CREATE TABLE IF NOT EXISTS {APP_SCHEMA}.screening_runs (
         dataset VARCHAR PRIMARY KEY, run_at TIMESTAMP, entries INTEGER, duration_ms INTEGER,
         coverage_json VARCHAR, catalog_json VARCHAR, graph_json VARCHAR, warnings_json VARCHAR)""",
