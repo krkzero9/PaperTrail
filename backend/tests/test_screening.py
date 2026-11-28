@@ -16,6 +16,7 @@ from papertrail.screening.query import person_hits, summary
 STAFF = [  # id, name, title, manager, payroll no
     ("U9000", "Greta Boss", "Managing director", "", "9000"),
     ("U2002", "Eva Chef", "Team lead", "U9000", "2002"),
+    ("U3003", "Ana Pruef", "Team lead", "U9000", "3003"),
     ("U1001", "Max Muster", "Bookkeeper", "U2002", "1001"),
     ("U1003", "Lena Klein", "Bookkeeper", "U2002", "1003"),
     ("U1004", "Tom Lang", "Field engineer", "U2002", "1004"),
@@ -68,7 +69,7 @@ def planted(settings, db, tmp_path):
     over = L.entry("15.03.2024", "Stahl KG", "Invoice 777 special steel", 25000, who["U1003"], who["U2002"],
                    "5000 Purchases", "1600 Payables", "R-777")
     # 3) re-keyed duplicate: invoice 4711 and 4711R, same vendor and amount, keyed by Ida
-    orig = L.entry("05.02.2024", "Papier OHG", "Invoice 4711 paper", 1234.5, who["U1006"], who["U2002"],
+    orig = L.entry("05.02.2024", "Papier OHG", "Invoice 4711 paper", 1234.5, who["U1006"], who["U3003"],
                    "5000 Purchases", "1600 Payables", "R-4711")
     copy = L.entry("19.02.2024", "Papier OHG", "Invoice 4711R paper", 1234.5, who["U1006"], who["U2002"],
                    "5000 Purchases", "1600 Payables", "R-4711R")
@@ -145,7 +146,7 @@ def test_rekeyed_invoice(planted, db):
     h = _hits(db, "DUP_INVOICE_REKEYED")
     assert len(h) == 1 and h[0]["hit_key"] == planted["copy"]
     assert set(h[0]["entry_ids"]) == {planted["orig"], planted["copy"]}
-    assert h[0]["persons"][0] in ({"id": "U1006", "role": "preparer"}, {"id": "U2002", "role": "approver"})
+    assert {"id": "U1006", "role": "preparer"} in h[0]["persons"]
 
 
 def test_just_below_threshold(planted, db):

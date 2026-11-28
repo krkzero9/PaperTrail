@@ -275,7 +275,9 @@ class RelatedPartyPayment(Rule):
         return f"""
         WITH d AS ({_disclosed_party_sql(ctx)})
         SELECT d.person_id || '|' || d.party_norm AS hit_key,
-               list_concat({one('d.person_id', 'declared_interest')}, {people('list(DISTINCT e.preparer_id)', 'preparer')},
+               list_concat([{{'id': d.person_id, 'role': CASE WHEN count(*) FILTER (WHERE d.person_id IN (e.preparer_id, e.approver_id)) > 0
+                                                         THEN 'declared_interest' ELSE 'declared_interest_uninvolved' END}}],
+                           {people('list(DISTINCT e.preparer_id)', 'preparer')},
                            {people('list(DISTINCT e.approver_id)', 'approver')}) AS persons,
                {ids()} AS entry_ids, sum(e.amount) AS amount,
                count(DISTINCT e.entry_id) || ' entries (' || {money('sum(e.amount)')} || ') with ' || any_value(e.counterparty) ||

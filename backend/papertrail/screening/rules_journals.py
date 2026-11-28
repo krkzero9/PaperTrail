@@ -27,7 +27,7 @@ class SelfApproval(Rule):
         GROUP BY e.preparer_id, e.source"""
 
 
-def _approval_base(ctx: RuleContext) -> str:
+def approval_base(ctx: RuleContext) -> str:
     """Every approved entry with the approver's own limit and the best limit delegated to them on that date."""
     deleg = ""
     if ctx.catalog.has("delegations"):
@@ -64,7 +64,7 @@ class ApprovalOverLimit(Rule):
     requires = ("staff", "limits")
 
     def sql(self, ctx: RuleContext) -> str:
-        return _approval_base(ctx) + f"""
+        return approval_base(ctx) + f"""
         SELECT ap.approver_id || '|' || coalesce(ap.source, '') AS hit_key,
                list_concat({one('ap.approver_id', 'approver')}, {people('list(DISTINCT ap.preparer_id)', 'preparer')}) AS persons,
                list_sort(list(DISTINCT ap.entry_id)) AS entry_ids, sum(ap.amount) AS amount,
@@ -93,7 +93,7 @@ class ApprovalWithoutAuthority(Rule):
     requires = ("staff", "limits")
 
     def sql(self, ctx: RuleContext) -> str:
-        return _approval_base(ctx) + f"""
+        return approval_base(ctx) + f"""
         SELECT ap.approver_id || '|' || coalesce(ap.source, '') AS hit_key,
                list_concat({one('ap.approver_id', 'approver')}, {people('list(DISTINCT ap.preparer_id)', 'preparer')}) AS persons,
                list_sort(list(DISTINCT ap.entry_id)) AS entry_ids, sum(ap.amount) AS amount,
