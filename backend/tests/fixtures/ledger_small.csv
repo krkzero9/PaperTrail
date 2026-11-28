@@ -1,0 +1,9 @@
+Entry number,Line,Line ID,Parent line ID,Posting date,Source,Document number,Memo,Account,Debit,Credit,Preparer,Approver,Status,Company,Company code,Preparer ID,Approver ID
+GJ-2025-0000001,1,JEL-00000001,JEL-00000001,01/02/2025,Accounts Payable,INV-1001,Acme Bolts Ltd inv INV-1001,Source account COGS 001 Cost of goods sold,1200.50,,Alice B. Clerk,Dana E. Boss,posted,Test Co,TC10,p-00001,p-00004
+GJ-2025-0000001,2,JEL-00000002,JEL-00000002,01/02/2025,Accounts Payable,INV-1001,Acme Bolts Ltd inv INV-1001,Source account AP 001 Accounts payable,,1200.50,Alice B. Clerk,Dana E. Boss,posted,Test Co,TC10,p-00001,p-00004
+GJ-2025-0000002,1,JEL-00000003,JEL-00000003,01/13/2025,Cash Disbursements,PAYREF-0001,"AP pymt - Acme Bolts Ltd, inv INV-1001",Source account AP 001 Accounts payable,1200.50,,Alice B. Clerk,Carl D. Treasurer,posted,Test Co,TC10,p-00001,p-00003
+GJ-2025-0000002,2,JEL-00000004,JEL-00000004,01/13/2025,Cash Disbursements,PAYREF-0001,"AP pymt - Acme Bolts Ltd, inv INV-1001",Source account CASH 001 Cash,,1200.50,Alice B. Clerk,Carl D. Treasurer,posted,Test Co,TC10,p-00001,p-00003
+GJ-2025-0000003,1,JEL-00000005,JEL-00000005,01/25/2025,Payroll,PAY-2025-01,Payroll 2025-01 employee 100002,Source account WAGES 001 Wages,4100.00,,SYSTEM,,posted,Test Co,TC10,,
+GJ-2025-0000003,2,JEL-00000006,JEL-00000006,01/25/2025,Payroll,PAY-2025-01,Payroll 2025-01 employee 100002,Source account CASH 002 Payroll bank,,4100.00,SYSTEM,,posted,Test Co,TC10,,
+GJ-2025-0000004,1,JEL-00000007,JEL-00000007,02/03/2025,General,Not applicable - internal journal,Wire payment - Shady Advisors settlement,Source account FEES 001 Professional fees,9999.00,,Bob C. Ledger,Bob C. Ledger,posted,Test Co,TC10,p-00002,p-00002
+GJ-2025-0000004,2,JEL-00000008,JEL-00000008,02/03/2025,General,Not applicable - internal journal,Wire payment - Shady Advisors settlement,Source account CASH 001 Cash,,9999.00,Bob C. Ledger,Bob C. Ledger,posted,Test Co,TC10,p-00002,p-00002

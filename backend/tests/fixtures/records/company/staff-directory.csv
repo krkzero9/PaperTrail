@@ -1,0 +1,9 @@
+Record,Staff directory
+Source,"Test Co, Inc."
+Number,Staff directory
+
+Person ID,Employee no,Name,Title,Department,Site,Manager
+p-00001,100001,Alice B. Clerk,Accounts payable specialist,Finance,Head office,p-00004
+p-00002,100002,Bob C. Ledger,General ledger accountant,Finance,Head office,p-00004
+p-00003,100003,Carl D. Treasurer,Treasury manager,Finance,Head office,p-00004
+p-00004,007004,Dana E. Boss,Chief financial officer,Finance,Head office,

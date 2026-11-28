@@ -1,0 +1,21 @@
+# Non-secret settings. Secrets (AUDIT_TOKEN, GEMINI_API_KEY, VONAGE_*) come only from the repo-root .env.
+
+api:
+  base_url: https://audit-clue.exe.xyz
+  timeout_seconds: 300
+
+# relative paths are resolved against the repo root
+data_dir: data
+duckdb_path: data/papertrail.duckdb
+
+ingest:
+  # used only when a d/m/y-or-m/d/y column never has a part > 12, so the order cannot be told from the data
+  ambiguous_slash_date_order: MDY
+
+profile:
+  sample_rows: 20000
+  # Force a column for a role when auto-detection is wrong, per dataset. Example:
+  # overrides:
+  #   final:
+  #     preparer_id: "Created by"
+  overrides: {}

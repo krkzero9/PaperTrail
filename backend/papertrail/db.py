@@ -1,0 +1,99 @@
+"""DuckDB access.
+
+One file (settings.duckdb_path). Schema per dataset (`practice`, `final`) for loaded tables, schema `app`
+for application tables. Connections are short-lived: DuckDB lets only one process write the file, so we
+never hold a connection across requests (a notebook can open the file while the backend is idle).
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+import duckdb
+
+from papertrail.config import require_dataset
+
+APP_SCHEMA = "app"
+
+# serialises writers inside this process; DuckDB itself serialises across processes with a file lock
+_write_lock = threading.RLock()
+
+_APP_DDL = [
+    f"CREATE SCHEMA IF NOT EXISTS {APP_SCHEMA}",
+    # every external call, for the demo and for unit accounting
+    f"""CREATE TABLE IF NOT EXISTS {APP_SCHEMA}.api_calls (
+        ts TIMESTAMP DEFAULT current_timestamp,
+        dataset VARCHAR,
+        method VARCHAR,
+        endpoint VARCHAR,
+        transaction_ids VARCHAR[],
+        units INTEGER,
+        status INTEGER,
+        bytes BIGINT,
+        duration_ms INTEGER,
+        idempotency_key VARCHAR,
+        error VARCHAR)""",
+    # which tables each ingest produced
+    f"""CREATE TABLE IF NOT EXISTS {APP_SCHEMA}.ingest_tables (
+        dataset VARCHAR,
+        table_name VARCHAR,
+        kind VARCHAR,
+        source_path VARCHAR,
+        row_count BIGINT,
+        columns_json VARCHAR,
+        preamble_json VARCHAR,
+        ingested_at TIMESTAMP DEFAULT current_timestamp,
+        PRIMARY KEY (dataset, table_name))""",
+    # non-tabular record files (PDF/HTML/...) kept on disk, catalogued for later reading
+    f"""CREATE TABLE IF NOT EXISTS {APP_SCHEMA}.ingest_files (
+        dataset VARCHAR,
+        path VARCHAR,
+        kind VARCHAR,
+        subject_ids VARCHAR,
+        title VARCHAR,
+        content_type VARCHAR,
+        bytes BIGINT,
+        sha256 VARCHAR,
+        ingested_at TIMESTAMP DEFAULT current_timestamp,
+        PRIMARY KEY (dataset, path))""",
+]
+
+
+def ident(name: str) -> str:
+    """Double-quote an identifier so any CSV header is safe in SQL."""
+    return '"' + name.replace('"', '""') + '"'
+
+
+def qualified(schema: str, table: str) -> str:
+    return f"{ident(schema)}.{ident(table)}"
+
+
+def dataset_schema(dataset: str) -> str:
+    return require_dataset(dataset)
+
+
+class Database:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+
+    @contextmanager
+    def connect(self) -> Iterator[duckdb.DuckDBPyConnection]:
+        """Read-write connection. Inside one process DuckDB refuses to mix read-only and read-write
+        connections to the same file, so the backend always uses read-write; external tools (notebooks)
+        may open the file read-only while the backend is idle."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        con = duckdb.connect(str(self.path))
+        try:
+            for ddl in _APP_DDL:  # idempotent and cheap; also recreates tables after a reset
+                con.execute(ddl)
+            yield con
+        finally:
+            con.close()
+
+    @contextmanager
+    def write(self) -> Iterator[duckdb.DuckDBPyConnection]:
+        with _write_lock, self.connect() as con:
+            yield con

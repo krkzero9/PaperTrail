@@ -1,0 +1,7 @@
+JE No;Booking Date;GL Account;Vendor;Line Description;Amount;Created By;Created By ID;Approved By;Approved By ID;Reference
+JE/24/0001;15.01.2024;4000 Revenue;Nordwind GmbH;Invoice 7781 March delivery of goods;-15000,00;Max Muster;U1001;Eva Chef;U2002;R-7781
+JE/24/0001;15.01.2024;1200 Receivables;Nordwind GmbH;Invoice 7781 March delivery of goods;15000,00;Max Muster;U1001;Eva Chef;U2002;R-7781
+JE/24/0002;31.01.2024;6300 Consulting;Berater AG;Consulting retainer for January period;8000,00;Max Muster;U1001;Max Muster;U1001;R-7790
+JE/24/0002;31.01.2024;1800 Bank;Berater AG;Consulting retainer for January period;-8000,00;Max Muster;U1001;Max Muster;U1001;R-7790
+JE/24/0003;03.02.2024;6300 Consulting;Berater AG;Consulting retainer for February period;8000,00;Lena Klein;U1003;Eva Chef;U2002;R-7791
+JE/24/0003;03.02.2024;1800 Bank;Berater AG;Consulting retainer for February period;-8000,00;Lena Klein;U1003;Eva Chef;U2002;R-7791
