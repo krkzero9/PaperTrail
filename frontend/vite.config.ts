@@ -16,8 +16,13 @@ export default defineConfig({
       '/graph': backend,
       '/docs/': backend,
       '/tokens': backend,
+      '/accuse': backend,
+      '/llm': backend,
+      '/ledger': backend,
+      '/efficiency': backend,
       '/cases': backend,
       '/health': backend,
+      '/auth': backend,
     },
   },
 })
