@@ -61,6 +61,39 @@ class ScreeningConfig(BaseModel):
     records: dict[str, dict[str, str]] = Field(default_factory=dict)   # force record-table columns per kind
 
 
+class PbcConfig(BaseModel):
+    budgets: dict[str, int] = Field(default_factory=dict)   # hard cap of metered units per dataset
+    default_budget: int = 30
+    # what the budget counts: "team" = the server's metered_units for the whole team (strict, used on final),
+    # "own" = only units PaperTrail itself spent (practice, where teammates already spent units)
+    budget_scope: dict[str, str] = Field(default_factory=dict)
+    entries_per_candidate: int = 3
+    entries_per_lead: int = 1
+    lead_min_score: float = 0.4          # leads below this get no documents
+    batch_size: int = 1                  # 1 ID per request: each document maps to exactly one entry
+    download_documents: bool = True
+
+
+class ScoringConfig(BaseModel):
+    """Overrides for papertrail/scoring/weights.py; empty = use the defaults there."""
+    role_weights: dict[str, dict[str, float]] = Field(default_factory=dict)
+    severity_base: dict[str, float] = Field(default_factory=dict)
+    benefit_bonus: dict[str, float] = Field(default_factory=dict)
+    scale: float | None = None
+    ml_weight: float | None = None
+    list_min_score: float | None = None
+
+
+class LlmConfig(BaseModel):
+    # model names per tier live here (config.yaml llm.models), never in code
+    models: dict[str, str] = Field(default_factory=dict)
+    prices_per_million: dict[str, dict[str, float]] = Field(default_factory=dict)   # USD estimate {model: {in, out}}
+    max_output_tokens: dict[str, int] = Field(default_factory=dict)
+    timeout_seconds: float = 60
+    judge_escalate_below: float = 0.7      # tier 2 confidence below this goes to tier 3
+    max_doc_chars: int = 6000              # text sent to tier 1 for a document parsed only partly in code
+
+
 class ProfileConfig(BaseModel):
     sample_rows: int = 20000
     overrides: dict[str, dict[str, str]] = Field(default_factory=dict)
@@ -75,7 +108,10 @@ class Settings(BaseModel):
     duckdb_path: Path = Path("data/papertrail.duckdb")
     ingest: IngestConfig = Field(default_factory=IngestConfig)
     screening: ScreeningConfig = Field(default_factory=ScreeningConfig)
+    scoring: ScoringConfig = Field(default_factory=ScoringConfig)
+    pbc: PbcConfig = Field(default_factory=PbcConfig)
     profile: ProfileConfig = Field(default_factory=ProfileConfig)
+    llm: LlmConfig = Field(default_factory=LlmConfig)
     secrets: Secrets = Field(default_factory=Secrets)
 
     def resolved(self) -> "Settings":

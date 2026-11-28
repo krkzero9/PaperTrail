@@ -2,6 +2,62 @@
 
 Newest first. Calibration results on practice go here too (Prompt 6).
 
+## 2026-11-28 — Prompts 4–5: documents, reading, verdicts
+
+**PBC spend (practice):** PaperTrail spent 26 units (plan `plan-bd7b741ad668b746`, approved by a human, one ID
+per request) and got 221 documents for 26 entries (avg 8.5 per entry), all SHA-256 verified. The team had already
+spent 1,926 units on practice outside PaperTrail (a bulk script), so the budget scope is now per dataset:
+`practice: own` (count only PaperTrail's spend), `final: team` (strict server count).
+
+**Planner:** value of information per entry = signal contribution (hit key entry x1.5), +1 for benefit entries,
++0.5 per other suspect sharing it; one entry per rule; floor max(1.0, 40% of the suspect's best). The first plan
+fetched Mei's *original* invoice, not the re-keyed copy; fixed (hit key first). Next plan for her: GJ-2025-0015666.
+
+**Reading documents:** 213/221 parsed in code (tier 0, zero tokens): HTML key-value tables, `lb`/`vl` divs,
+e-mail blocks, CSV preamble + table. 8 images/scans need tier 1 (no Gemini key yet: marked `unread`).
+
+**Tier 0 verdict rules (calibrated by inspection, not yet by accuse feedback):**
+- knowing = enough signals AND (bypass on an entry where money went to a payee the person keyed / a shell or
+  duplicate payee, or an edit of their own bank record) OR (money to self/relative on an entry they handled actively).
+- bypass alone (self-approval via override on routine accruals) -> unclear: "may be a process failure".
+- payee-only roles (received money, did not handle) never count as knowing.
+- a personnel file with no leave date contradicts only "paid after leaving" signals.
+Result: knowing Clara N. Merwell, Kofi D. Mercombe, Robert E. Langman, Kenji D. Oakley, Mateo Y. Thornley,
+Leslie K. Dunman, Mateo D. Garwick; unclear Cyrus C. Halworth, Dev K. Mercombe, Laura E. Winwood, Mei P. Hartson...;
+innocent Clara Y. Whitson, Callum E. Northwood. Open doubts: CEO/CFO self-approved small own expense claims
+(2 entries, 1,971) may be noise; Mei needs the copy-invoice documents.
+
+## 2026-11-28 – Prompt 3: suspect scoring and innocence checks
+
+**Score = how strongly the person's *role* shows knowing involvement, not how many hits mention them.**
+Each hit gives every person on it `severity base (H 3 / M 1.5 / L 0.5) × role weight × volume`. Role weights
+(`scoring/weights.py`, overridable in config.yaml) separate doing from processing: re-keying an invoice 1.0,
+approving it within your limit 0.15, being the declarant of a supplier you never touched 0.1.
+Independent signals = distinct rule *families* (approval, duplicate, splitting, payroll, related party, shell payee,
+revenue, timing) where the contribution ≥ 0.75 and the role weight ≥ 0.5. Inside a family: strongest hit + 0.3 × rest,
+capped at 2 × strongest (first version let 100 small approver-not-manager hits score 0.78 with zero signals).
+Score = 1 − exp(−raw / 6), blended 80/20 with `app.ml_scores` when the ML engineer has written rows.
+
+**Benefit from ledger data:** paid directly (payee name = employee), entries under their own employee number
+(claims, payroll), a party they declared an interest in *and* handled, a payee sharing their surname.
+
+**Innocence check per flagged entry** (entries of H/M hits): preparer, approver and beneficiaries are classified
+benefited > bypassed_controls (self-approval, over limit, no authority, owning a re-key/override) > initiated_anomaly >
+approved_within_limits > processed_per_policy. People with only the last two, no own signal and no benefit are
+**cleared with a reason** and removed from the list. A suspect's `cleared_nearby` is scoped to that suspect's entries;
+someone who is a candidate in their own right is never shown as cleared (first version showed the finance manager as
+"cleared" around the AP specialist).
+
+**Status:** `candidate` = ≥ 2 signals and (benefit or bypass), or 1 strong owned signal (≥ 1.5) plus benefit →
+worth PBC documents (Prompt 4). Everything else above 0.15 = `lead`.
+
+**Practice (not yet calibrated):** 12 candidates, 13 leads, 2 cleared, 0.2 s. Top: Mei P. Hartson (re-keyed invoices +
+quick-paid declared supplier), Kofi D. Mercombe (over-limit self-approved wire, self-approvals, wires to staff),
+the two GL accountants (self-approvals, approvals outside delegation), then credit-note and expense-splitting cases.
+Cleared: AP supervisor (approved 106 flagged entries within 10,000) and a department manager.
+Open for Prompt 6: practice has 6 fraudsters, so 12 candidates is too many; the GL team's self-approval may be
+policy (period-end delegation), and the CEO/CFO expense self-approvals may be allowed exceptions.
+
 ## 2026-11-28 – Prompt 2: screening rules and entity graph
 
 **Nothing is tied to the practice ledger.** Three layers, each generic:
