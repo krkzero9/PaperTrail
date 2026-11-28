@@ -45,6 +45,22 @@ class IngestConfig(BaseModel):
     ambiguous_slash_date_order: str = "MDY"
 
 
+class ScreeningConfig(BaseModel):
+    memo_patterns: dict[str, list[str]] = Field(default_factory=dict)
+    markers: dict[str, str] = Field(default_factory=dict)
+    rekey_suffix: str = r"(R|/[0-9]+|-[A-Z])$"
+    thresholds: list[float] = Field(default_factory=lambda: [500, 1000, 5000, 10000, 25000, 50000])
+    below_threshold_band: float = 0.10
+    min_hits_per_person: int = 8
+    rare_weekday_share: float = 0.01
+    max_entry_ids_per_hit: int = 100
+    cash_account_pattern: str = r"(?i)\b(cash|bank)\b"
+    period_end_days: int = 3
+    round_unit: float = 1000
+    new_party_days: int = 14
+    records: dict[str, dict[str, str]] = Field(default_factory=dict)   # force record-table columns per kind
+
+
 class ProfileConfig(BaseModel):
     sample_rows: int = 20000
     overrides: dict[str, dict[str, str]] = Field(default_factory=dict)
@@ -58,6 +74,7 @@ class Settings(BaseModel):
     data_dir: Path = Path("data")
     duckdb_path: Path = Path("data/papertrail.duckdb")
     ingest: IngestConfig = Field(default_factory=IngestConfig)
+    screening: ScreeningConfig = Field(default_factory=ScreeningConfig)
     profile: ProfileConfig = Field(default_factory=ProfileConfig)
     secrets: Secrets = Field(default_factory=Secrets)
 

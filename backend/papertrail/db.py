@@ -59,6 +59,18 @@ _APP_DDL = [
         sha256 VARCHAR,
         ingested_at TIMESTAMP DEFAULT current_timestamp,
         PRIMARY KEY (dataset, path))""",
+    # screening output: one row per rule hit, entry_ids are the evidence (and the PBC transaction IDs)
+    f"""CREATE TABLE IF NOT EXISTS {APP_SCHEMA}.rule_hits (
+        dataset VARCHAR, rule_id VARCHAR, severity VARCHAR, hit_key VARCHAR,
+        person_ids VARCHAR[], persons_json VARCHAR, entry_ids VARCHAR[], n_entries INTEGER,
+        amount DOUBLE, explanation VARCHAR, details_json VARCHAR, run_at TIMESTAMP,
+        PRIMARY KEY (dataset, rule_id, hit_key))""",
+    f"""CREATE TABLE IF NOT EXISTS {APP_SCHEMA}.rule_runs (
+        dataset VARCHAR, rule_id VARCHAR, status VARCHAR, hits INTEGER, duration_ms INTEGER, reason VARCHAR,
+        meta_json VARCHAR, run_at TIMESTAMP, PRIMARY KEY (dataset, rule_id))""",
+    f"""CREATE TABLE IF NOT EXISTS {APP_SCHEMA}.screening_runs (
+        dataset VARCHAR PRIMARY KEY, run_at TIMESTAMP, entries INTEGER, duration_ms INTEGER,
+        coverage_json VARCHAR, catalog_json VARCHAR, graph_json VARCHAR, warnings_json VARCHAR)""",
 ]
 
 

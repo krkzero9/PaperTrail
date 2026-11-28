@@ -12,6 +12,43 @@ ingest:
   # used only when a d/m/y-or-m/d/y column never has a part > 12, so the order cannot be told from the data
   ambiguous_slash_date_order: MDY
 
+screening:
+  # Keys hidden in the ledger description (memo). Regexes (RE2 syntax), first capture group is the value,
+  # first pattern that matches wins. Generic English defaults; adjust per dataset if the memos differ.
+  memo_patterns:
+    counterparty:
+      - '(?i)^(?:AP pymt|AP payment|Payment|Pymt|Deposit|Refund|Receipt|Wire payment|Wire|Transfer|Remittance)\s*[-–:]\s*(.+?)(?:\s+(?:inv|invoice|credit note|cn|duplicate pymt|settlement|per agreement|rent|retainer|monthly|membership|service fee|relocation allowance|allowance|instalment|installment|fees?|premium|purchase|property tax|sales tax|payroll withholdings|dues)\b.*)?$'
+      - '(?i)^(?:Void duplicate entry\s*-\s*)?(.+?)\s+(?:inv|invoice|credit note)\s+\S+'
+    invoice:
+      - '(?i)\b(?:inv|invoice)\s+([A-Za-z0-9][A-Za-z0-9/_.-]*)'
+    credit_note:
+      - '(?i)\bcredit note\s+([A-Za-z0-9][A-Za-z0-9/_.-]*)'
+    employee_no:
+      - '(?i)\bemployee\s+(?:no\.?\s*|#\s*)?([0-9]+)'
+    rep_no:
+      - '(?i)\b(?:SR|sales rep|rep)\s+([0-9]+)'
+    reversal_of:
+      - '(?i)\brevers\w*\s+(?:of\s+)?([A-Za-z]{1,6}[-/][0-9][A-Za-z0-9/-]*)'
+  markers:
+    leaving: '(?i)\b(final pay|leaver|termination|terminated)\b'
+    severance: '(?i)\bseverance\b'
+    void: '(?i)\b(void|cancel(l)?ed|duplicate entry)\b'
+  # invoice-number suffixes that mark a re-keyed copy of an existing invoice (INV-1R, INV-1/2, INV-1-A)
+  rekey_suffix: '(R|/[0-9]+|-[A-Z])$'
+  # round numbers people split amounts under; approval limits from the authority matrix are added automatically
+  thresholds: [100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000]
+  below_threshold_band: 0.10        # "just below" = within 10% under the threshold
+  min_hits_per_person: 8            # population-relative rules need at least this many entries to flag someone
+  rare_weekday_share: 0.01          # a source's weekday used by < 1% of its entries is "off-cycle"
+  max_entry_ids_per_hit: 100
+  cash_account_pattern: '(?i)\b(cash|bank)\b'   # credited account matching this = money left the company
+  period_end_days: 3
+  round_unit: 1000
+  new_party_days: 14                # "paid quickly" after a payee first appears
+  # Force record tables/columns when auto-detection picks wrong, e.g.
+  # records: {staff: {table: rec_hr_people, person_id: "Emp ID", name: "Full name", title: "Job", manager_id: "Boss"}}
+  records: {}
+
 profile:
   sample_rows: 20000
   # Force a column for a role when auto-detection is wrong, per dataset. Example:

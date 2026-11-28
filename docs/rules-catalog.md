@@ -77,6 +77,39 @@ Severity: **H** = can be one of the two signals for an accusation; **M** = suppo
 | `MANUAL_INVOICE_NO_SHIPMENT` | Manually prepared sales invoice without approval and without a shipment record | POL-REV; ISA 240 revenue risk | M | preparer; whoever released a billing hold | services billed without shipment | 7 manual invoices without shipment |
 | `CREDIT_NOTE_UNUSUAL` | Large credit notes vs approver limit, concentration by clerk/customer, credit shortly after year end | ACFE (fictitious refunds); ISA 240 | M | preparer and approver | genuine returns and disputes | 111 credit notes, 1 of 335,786 |
 
+## Implemented in screening/ (Prompt 2)
+
+Code: `backend/papertrail/screening/rules_journals.py`, `rules_parties.py` (one class per rule, SQL over the normalised
+views `_entries`, `_staff`, `_suppliers`, `_customers`, `_limits`, `_delegations`, `_disclosures`, `_rights`).
+Hits: `app.rule_hits`; run status per rule: `app.rule_runs`. Practice = hits on `practice` (a hit groups entries,
+e.g. one person × one process).
+
+| Rule ID (code) | Catalog row above | Sev | Practice hits | Notes |
+|---|---|---|---|---|
+| `SELF_APPROVAL` | SELF_APPROVAL, EXP_SELF_APPROVED | M | 5 (252 General + 3 expense entries) | grouped per person × source |
+| `APPROVAL_OVER_LIMIT` | APPROVAL_OVER_LIMIT | H | 5 | delegation raises the limit but never excuses approving your own entry (finance mgr 100,964 wire) |
+| `APPROVAL_WITHOUT_AUTHORITY` | APPROVAL_OUTSIDE_DELEGATION | M | 1 (GL accountant, 5 entries) | 0-limit role, no delegation covering the date |
+| `APPROVER_NOT_MANAGER` | EXP_APPROVER_NOT_MANAGER | L | 159 | only in sources where the manager normally approves |
+| `OFF_CYCLE_ENTRY` | OFF_CYCLE_PAYMENT | L | 0 | weekday used by < 1% of a source's entries, or weekend |
+| `REVERSAL_PATTERN` | REVERSAL_PATTERN | M | 0 | reversal with missing original or different amount |
+| `PERIOD_END_MANUAL` | PERIOD_END_MANUAL | L | 1 | preparer share ≥ 2× population |
+| `ROUND_AMOUNT` | ROUND_AMOUNT | L | 0 | preparer share ≥ 3× population |
+| `UNUSUAL_ACCOUNT` | (new) | M | 5 | account used by < 1% of an entry kind (e.g. wires to WAGES) |
+| `DUP_INVOICE_REKEYED` | DUP_INVOICE_REKEYED | H | 24 (23 Mei P. Hartson) | payments of both invoices included as evidence |
+| `DUP_INVOICE_EXACT` | DUP_INVOICE_EXACT | M | 0 | |
+| `JUST_BELOW_THRESHOLD` | EXP_JUST_BELOW_LIMIT + AP splitting | M | 3 (Leslie K. Dunman 73/103) | thresholds = config list + authority limits |
+| `PAY_AFTER_LEAVING` | PAY_AFTER_LEAVING | H | 2 | severance excluded (2 more leavers were paid severance) |
+| `PAYEE_IS_EMPLOYEE` | RELATED_PARTY_PAYMENT (employee part) | M | 3 | wires to staff outside payroll/expenses |
+| `SURNAME_MATCH` | SURNAME_MATCH | L | 1 (Halworth) | |
+| `PAYEE_NOT_IN_MASTER` | PAYEE_NOT_IN_MASTER | M | 105 | noisy alone |
+| `NEW_PARTY_QUICK_PAY` | NEW_SUPPLIER_QUICK_PAY (ledger proxy) | M | 1 | booked and paid by the same person within 14 days |
+| `RELATED_PARTY_PAYMENT` | RELATED_PARTY_PAYMENT | H/M | 13 (all M) | H only if the declarant prepared/approved entries |
+| `LATE_DISCLOSURE` | LATE_DISCLOSURE | M | 3 | |
+| `CREDIT_NOTE_LARGE` | CREDIT_NOTE_UNUSUAL | M | 6 | ≥ p95 and ≥ 3× median |
+| `MANUAL_INVOICE_NO_FOLLOWUP` | MANUAL_INVOICE_NO_SHIPMENT | M | 2 (7 invoices) | manual entry in an automated stream, never referenced elsewhere |
+| `SHARED_CONTACT_DETAILS` | SHARED_BANK_DETAILS | H | skipped | runs only if records have bank/address/phone/email for staff and suppliers |
+| `PAYROLL_BANK_CHANGE`, `SUPPLIER_BANK_CHANGE` | PAYROLL_BANK_CHANGE | H | skipped | need PBC documents (Prompt 4) |
+
 ## Adding a rule
 
 1. Give it an ID here first, with the standard, severity, who it points at and innocent explanations.
