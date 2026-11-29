@@ -51,13 +51,14 @@ screening:
 
 pbc:
   # Hard cap of metered units per dataset. The client refuses any request that would go over it.
-  budgets: {practice: 40, final: 40}
+  budgets: {practice: 400, final: 40}   # practice 400: user said ignore units for the practice search (2026-11-29); final stays tight
   # team = count the server's total for the whole team (strict); own = only what PaperTrail spent
-  budget_scope: {practice: own, final: team}
+  budget_scope: {practice: team, final: team}   # fresh practice token: server count = ours
   default_budget: 30
   entries_per_candidate: 3      # documents for the 1-3 entries that would change the decision most
   entries_per_lead: 1
   lead_min_score: 0.4
+  min_signals: 2                # people with fewer independent signals get no documents (they can never be accused)
   batch_size: 1                 # same cost per ID; 1 per request keeps each document tied to its entry
   download_documents: true
 
@@ -88,11 +89,18 @@ llm:
   thinking_level: {tier1: minimal, tier2: low, tier3: low, tier4: high}
   timeout_seconds: 60
   judge_escalate_below: 0.7
-  # second opinion on unsure/disagreeing judgements: flash with high thinking (tier4) instead of Pro;
-  # Pro (tier3) is kept for the accusation reasoning text only. On practice: same 8 'knowing' cases, judge cost
-  # $0.04 instead of ~$0.40; 2 people moved innocent -> unclear (neither is accused either way).
-  escalation_tier: 4
+  # tier 3 (strongest, Pro class) only when the tier-2 judge's confidence is below judge_escalate_below, and for
+  # the accusation reasoning text. Earlier calibration used tier4 (flash, high thinking) and also escalated on
+  # disagreement with the rules: set escalation_tier: 4 / escalate_on_disagreement: true to go back to that.
+  escalation_tier: 3
+  escalate_on_disagreement: false
   max_doc_chars: 6000
+  # pre-PBC triage: SQL score + Gemini vote decide who gets documents. The model can lower priority or veto
+  # spending, never add a person or an entry the rules did not produce. enabled: false = rules only.
+  triage: {enabled: true, tier: 2, weight: 0.4, veto_below: 0.25, sql_override: 0.8, entry_bonus: 0.5}
+  # extraction audit: free coverage check per document + one tier-1 spot check per document type; documents the
+  # code parser read badly get their missing fields filled by tier 1 (code values always win on conflicts)
+  extract_audit: {enabled: true, min_coverage: 0.7, boilerplate_share: 0.1, spot_check: true, min_agreement: 0.8}
 
 accuse:
   # drafts only for 'knowing' cases at/above this confidence (final: set from the practice calibration)
@@ -100,7 +108,15 @@ accuse:
   ui_origins: ["http://localhost:5173", "http://127.0.0.1:5173"]
 
 auth:
-  # Vonage Verify 2FA for review/approve/withdraw. Needs VONAGE_API_KEY, VONAGE_API_SECRET and
-  # PAPERTRAIL_REVIEWERS="Name:+49..." in .env. Keep true for the final (runbook step 0).
-  enabled: false
+  # Auditor login: password + Vonage Verify SMS code. When true EVERY route needs a session (only /health and
+  # /auth/* are public). Needs VONAGE_API_KEY, VONAGE_API_SECRET and PAPERTRAIL_REVIEWERS="Name:+49...:<hash>" in
+  # .env (hash: .venv/bin/python -m papertrail.web.auth). Keep true for the final (runbook step 0).
+  enabled: true
   brand: PaperTrail
+
+# ClickHouse alongside DuckDB (docker compose up -d clickhouse; password CLICKHOUSE_PASSWORD in .env).
+# Load: POST /clickhouse/{dataset}/load. Screen: POST /clickhouse/{dataset}/screen. Timing: GET /metrics/screening.
+clickhouse:
+  enabled: true
+  url: http://127.0.0.1:8123
+  user: papertrail

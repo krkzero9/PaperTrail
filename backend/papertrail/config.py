@@ -34,6 +34,8 @@ class Secrets(BaseSettings):
     gemini_api_key: SecretStr = SecretStr("")
     vonage_api_key: SecretStr = SecretStr("")
     vonage_api_secret: SecretStr = SecretStr("")
+    clickhouse_password: SecretStr = SecretStr("")   # local docker-compose ClickHouse
+    vonage_enabled: bool = True     # VONAGE_ENABLED=false: DEV only, password login without the SMS code
     papertrail_reviewers: SecretStr = SecretStr("")   # "Name:+49...,Name2:+44..." (2FA phones, personal data)
 
 
@@ -71,6 +73,7 @@ class PbcConfig(BaseModel):
     entries_per_candidate: int = 3
     entries_per_lead: int = 1
     lead_min_score: float = 0.4          # leads below this get no documents
+    min_signals: int = 2                 # accuracy rule (a): fewer independent signals can never be accused -> no units
     batch_size: int = 1                  # 1 ID per request: each document maps to exactly one entry
     download_documents: bool = True
 
@@ -85,6 +88,25 @@ class ScoringConfig(BaseModel):
     list_min_score: float | None = None
 
 
+class TriageConfig(BaseModel):
+    # pre-PBC: Gemini reads the SQL signals of each document-eligible suspect and votes on spending units
+    enabled: bool = True
+    tier: int = 2                  # mid model; prompt is a compact signal summary (~400-700 tokens)
+    weight: float = 0.4            # combined = (1 - weight) * sql_score + weight * model priority
+    veto_below: float = 0.25       # model says not worth it AND priority below this ...
+    sql_override: float = 0.8      # ... and the SQL score is below this -> no units for that person
+    entry_bonus: float = 0.5       # VOI added to an entry the model picked to settle the case
+
+
+class ExtractAuditConfig(BaseModel):
+    # catches layouts the code parser does not understand (a silent miss looks like a complete document)
+    enabled: bool = True
+    min_coverage: float = 0.7      # share of non-letterhead visible text captured in fields/tables; below -> model fill
+    boilerplate_share: float = 0.1 # text in >= this share of documents (ids/numbers masked) is letterhead
+    spot_check: bool = True        # tier 1 reads ONE document per type and is compared with the code facts
+    min_agreement: float = 0.8     # model values found in the code facts; below -> every document of that type gets a model fill
+
+
 class LlmConfig(BaseModel):
     # model names per tier live here (config.yaml llm.models), never in code
     models: dict[str, str] = Field(default_factory=dict)
@@ -94,7 +116,10 @@ class LlmConfig(BaseModel):
     thinking_level: dict[str, str] = Field(default_factory=dict)   # per tier: minimal|low|medium|high ('' = model default)
     judge_escalate_below: float = 0.7      # tier 2 confidence below this gets a second opinion
     escalation_tier: int = 3               # which tier gives the second opinion (config: tier 2b = flash + more thinking)
+    escalate_on_disagreement: bool = False   # spec: tier 3 only when tier 2 confidence is low
     max_doc_chars: int = 6000              # text sent to tier 1 for a document parsed only partly in code
+    triage: TriageConfig = Field(default_factory=TriageConfig)
+    extract_audit: ExtractAuditConfig = Field(default_factory=ExtractAuditConfig)
 
 
 class AccuseConfig(BaseModel):
@@ -110,6 +135,17 @@ class AuthConfig(BaseModel):
     enabled: bool = False            # turn on once VONAGE_* and PAPERTRAIL_REVIEWERS are in .env
     brand: str = "PaperTrail"
     secure_cookie: bool = False      # true when served over https
+
+
+class ClickHouseConfig(BaseModel):
+    """ClickHouse runs ALONGSIDE DuckDB (docker-compose). DuckDB stays the default engine for the pipeline."""
+    enabled: bool = False
+    url: str = "http://127.0.0.1:8123"
+    user: str = "papertrail"
+    timeout_seconds: float = 120
+    low_cardinality_max_share: float = 0.1     # a text column with distinct/rows below this becomes LowCardinality
+    low_cardinality_max_distinct: int = 100_000
+    stage_dir: str = "data/clickhouse_stage"    # Parquet hand-off DuckDB -> ClickHouse (git-ignored with data/)
 
 
 class ProfileConfig(BaseModel):
@@ -132,6 +168,7 @@ class Settings(BaseModel):
     llm: LlmConfig = Field(default_factory=LlmConfig)
     accuse: AccuseConfig = Field(default_factory=AccuseConfig)
     auth: AuthConfig = Field(default_factory=AuthConfig)
+    clickhouse: ClickHouseConfig = Field(default_factory=ClickHouseConfig)
     secrets: Secrets = Field(default_factory=Secrets)
 
     def resolved(self) -> "Settings":
