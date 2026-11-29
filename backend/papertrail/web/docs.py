@@ -94,6 +94,9 @@ def document_file(dataset: str, document_id: str, settings: Settings = Depends(s
     ctype = row[2] or mimetypes.guess_type(row[1] or "")[0] or "application/octet-stream"
     # HTML documents are untrusted markup: no scripts, no forms, no same-origin access. PDFs/images need the
     # browser viewer, so they only get nosniff and a no-network policy.
-    csp = "sandbox" if "html" in ctype else "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; object-src 'self'"
+    # The dashboard shows documents in an iframe: framing is allowed for our own origin only.
+    csp = ("sandbox; frame-ancestors 'self'" if "html" in ctype else
+           "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; object-src 'self'; frame-ancestors 'self'")
     return FileResponse(path, media_type=ctype, filename=row[1], content_disposition_type="inline",
-                        headers={"Content-Security-Policy": csp, "X-Content-Type-Options": "nosniff"})
+                        headers={"Content-Security-Policy": csp, "X-Content-Type-Options": "nosniff",
+                                 "X-Frame-Options": "SAMEORIGIN"})
