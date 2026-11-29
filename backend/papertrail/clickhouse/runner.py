@@ -11,7 +11,7 @@ import json
 import logging
 import time
 
-from papertrail.clickhouse.client import ClickHouse, ClickHouseError
+from papertrail.clickhouse.client import ClickHouse, ClickHouseError, table_ref
 from papertrail.clickhouse.loader import load_dataset
 from papertrail.clickhouse.translate import to_clickhouse
 from papertrail.config import Settings, require_dataset
@@ -60,8 +60,8 @@ def run_clickhouse_screening(settings: Settings, db: Database, dataset: str, loa
             duck_ran = {r[0] for r in con.execute(f"SELECT rule_id FROM {APP_SCHEMA}.rule_runs WHERE dataset = ? "
                                                   "AND status = 'ok'", [dataset]).fetchall()}
         ctx = RuleContext(dataset=dataset, cfg=cfg, catalog=catalog, tables=tables)
-        ledger_rows = int(ch.scalar(f"SELECT sum(n_lines) FROM {qualified(dataset, '_entries')}") or 0)
-        entries = int(ch.scalar(f"SELECT count() FROM {qualified(dataset, '_entries')}") or 0)
+        ledger_rows = int(ch.scalar(f"SELECT sum(n_lines) FROM {table_ref(dataset, '_entries')}") or 0)
+        entries = int(ch.scalar(f"SELECT count() FROM {table_ref(dataset, '_entries')}") or 0)
         runs = []
         r_all = time.monotonic()
         for rule in ALL_RULES:

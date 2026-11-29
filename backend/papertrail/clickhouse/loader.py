@@ -16,7 +16,7 @@ import re
 import time
 from pathlib import Path
 
-from papertrail.clickhouse.client import ClickHouse
+from papertrail.clickhouse.client import SAFE_NAME, ClickHouse, table_ref
 from papertrail.config import REPO_ROOT, Settings, require_dataset
 from papertrail.db import APP_SCHEMA, Database, ident
 
@@ -81,10 +81,11 @@ def sort_key(cols: list[tuple[str, str]]) -> list[str]:
 
 
 def table_ddl(db_name: str, table: str, cols: list[tuple[str, str]], low: set[str]) -> str:
+    target = table_ref(db_name, table)          # validated identifiers (raises ValueError otherwise)
     key = sort_key(cols)
     body = ",\n  ".join(f"{ident(c)} {ch_type(t, c in low)}" for c, t in cols)
     order = f"({', '.join(ident(k) for k in key)})" if key else "tuple()"
-    return (f"CREATE TABLE {ident(db_name)}.{ident(table)} (\n  {body}\n) ENGINE = MergeTree ORDER BY {order} "
+    return (f"CREATE TABLE {target} (\n  {body}\n) ENGINE = MergeTree ORDER BY {order} "
             f"SETTINGS allow_nullable_key = 1")
 
 
@@ -98,7 +99,9 @@ def load_dataset(settings: Settings, db: Database, dataset: str, ch: ClickHouse 
     t0 = time.monotonic()
     out: list[dict] = []
     try:
-        ch.command(f"CREATE DATABASE IF NOT EXISTS {ident(dataset)}")
+        if not SAFE_NAME.fullmatch(dataset):
+            raise ValueError("Invalid input")
+        ch.command(f'CREATE DATABASE IF NOT EXISTS "{dataset}"')
         with db.connect() as con:
             tables = [r[0] for r in con.execute(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = ? ORDER BY 1", [dataset]).fetchall()]
@@ -109,10 +112,11 @@ def load_dataset(settings: Settings, db: Database, dataset: str, ch: ClickHouse 
                 low = _low_card(con, dataset, table, cols, rows, settings)
                 path = stage / f"{table}.parquet"
                 con.execute(f"COPY (SELECT * FROM {ident(dataset)}.{ident(table)}) TO '{path.as_posix()}' (FORMAT parquet)")
-                ch.command(f"DROP TABLE IF EXISTS {ident(dataset)}.{ident(table)}")
+                target = table_ref(dataset, table)
+                ch.command(f"DROP TABLE IF EXISTS {target}")
                 ch.command(table_ddl(dataset, table, cols, low))
-                ch.insert_parquet(f"{ident(dataset)}.{ident(table)}", path)
-                got = int(ch.scalar(f"SELECT count() FROM {ident(dataset)}.{ident(table)}"))
+                ch.insert_parquet(dataset, table, path)
+                got = int(ch.scalar(f"SELECT count() FROM {target}"))
                 path.unlink(missing_ok=True)
                 out.append({"table": table, "rows": rows, "loaded": got, "ok": got == rows,
                             "order_by": sort_key(cols), "low_cardinality": sorted(low),

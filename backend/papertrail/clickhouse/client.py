@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,17 @@ from papertrail.config import Settings
 
 class ClickHouseError(RuntimeError):
     pass
+
+
+SAFE_NAME = re.compile(r"^[A-Za-z0-9_]{1,128}$")    # ingest normalises every table name to [a-z0-9_]
+
+
+def table_ref(database: str, table: str) -> str:
+    """The only way a table name reaches ClickHouse SQL: each part validated, then double-quoted."""
+    for part in (database, table):
+        if not isinstance(part, str) or not SAFE_NAME.fullmatch(part):
+            raise ValueError("Invalid input")
+    return f'"{database}"."{table}"'
 
 
 class ClickHouse:
@@ -62,10 +74,12 @@ class ClickHouse:
         r = self.rows(sql)
         return next(iter(r[0].values())) if r else None
 
-    def insert_parquet(self, table: str, path: Path) -> None:
-        """Stream a Parquet file into a table: the file is never read into Python memory."""
+    def insert_parquet(self, database: str, table: str, path: Path) -> None:
+        """Stream a Parquet file into a table: the file is never read into Python memory.
+        Database and table are validated identifiers (table_ref), never caller-built SQL."""
+        target = table_ref(database, table)
         def chunks():
             with open(path, "rb") as f:
                 while b := f.read(1 << 20):
                     yield b
-        self._post(f"INSERT INTO {table} FORMAT Parquet", content=chunks())
+        self._post(f"INSERT INTO {target} FORMAT Parquet", content=chunks())

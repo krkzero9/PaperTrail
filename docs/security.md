@@ -12,7 +12,7 @@ The Aikido scan is run by the team in Aikido's web app. Findings are fixed one b
 
 | # | Finding (Aikido) | Fix (one line) | Status |
 |---|---|---|---|
-| – | (waiting for the first scan) | | |
+| 1 | SQL injection: `insert_parquet` builds `INSERT INTO {table}` from a string (`clickhouse/client.py`) | Table references are now built only by `table_ref(database, table)`: each part must match `^[A-Za-z0-9_]{1,128}$` (else `ValueError("Invalid input")`) and is double-quoted; also used for the loader's DROP / CREATE / COUNT. Aikido's AI patch was NOT applied as-is: it validated the already-quoted `"db"."table"` string and would have rejected every load | fixed |
 
 ## Repo prepared for the scan (2026-11-29)
 
