@@ -19,6 +19,8 @@ def settings(tmp_path: Path) -> Settings:
     s = load_settings(data_dir=str(tmp_path / "data"), duckdb_path=str(tmp_path / "data" / "test.duckdb"))
     # never use a real token in tests
     s.secrets.audit_token = type(s.secrets.audit_token)("test-token")
+    s.auth.enabled = False            # login off unless a test turns it on (config.yaml may have it on)
+    s.secrets.vonage_enabled = True
     return s
 
 

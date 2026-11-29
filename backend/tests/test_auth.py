@@ -23,7 +23,8 @@ def test_2fa_login_and_protected_routes(settings, db):
     settings.auth.enabled = True
     settings.secrets.vonage_api_key = SecretStr("k")
     settings.secrets.vonage_api_secret = SecretStr("s")
-    settings.secrets.papertrail_reviewers = SecretStr("Rita Reviewer:+4915100000000")
+    from papertrail.web.auth import hash_password
+    settings.secrets.papertrail_reviewers = SecretStr("Rita Reviewer:+4915100000000:" + hash_password("rita-secret-pw"))
     start = respx.post(VERIFY_URL).mock(return_value=httpx.Response(202, json={"request_id": "req-12345678"}))
     respx.post(f"{VERIFY_URL}/req-12345678").mock(side_effect=lambda r: httpx.Response(
         200, json={"request_id": "req-12345678", "status": "completed"}) if b'"123456"' in r.content
@@ -33,8 +34,9 @@ def test_2fa_login_and_protected_routes(settings, db):
         # decision routes are locked without a session
         assert c.post("/accuse/drafts/x/review").status_code == 401
         assert c.post("/docs/practice/plans/p/execute?confirm=true").status_code == 401
-        assert c.post("/auth/start", json={"name": "Someone Else"}).status_code == 403
-        r = c.post("/auth/start", json={"name": "rita  reviewer"})
+        assert c.post("/auth/start", json={"name": "Someone Else", "password": "x"}).status_code == 403
+        assert c.post("/auth/start", json={"name": "rita reviewer", "password": "wrong"}).status_code == 403
+        r = c.post("/auth/start", json={"name": "rita  reviewer", "password": "rita-secret-pw"})
         assert r.status_code == 200 and "+49" not in r.text and start.calls[0].request.headers["Authorization"].startswith("Basic ")
         assert c.post("/auth/check", json={"request_id": "req-12345678", "code": "000000"}).status_code == 401
         ok = c.post("/auth/check", json={"request_id": "req-12345678", "code": "123456"})
