@@ -1214,14 +1214,14 @@ function RunPanel({ sh }: { sh: Shared }) {
 
       </div>
       {err && <div className="banner bad">{err}</div>}
-      <p className="mut sm">A clean run clears earlier cases, drafts and rule results, then applies every rule again. Evidence already paid for stays on file and is never requested twice, so a rerun pays only for new entries: {sh.eff?.units ?? 0} of {sh.eff?.budget ?? 0} units are used on this token.</p>
+      <p className="mut sm">A clean run clears earlier cases, drafts and rule results, then applies every rule again. Evidence already paid for stays on file and is never requested twice, so a rerun pays only for new entries: {sh.eff?.units ?? 0} of {sh.eff?.budget ?? 0} units are used across all runs so far.</p>
       {job && job.status !== 'idle' && <>
         <ol className="run-stages">
           {stages.map((st) => <li key={st} className={state(st)}><span aria-hidden="true">{{ done: '✓', run: '', skip: '–', fail: '✕', todo: '' }[state(st)]}</span>{st}</li>)}
         </ol>
         <div className="run-stats" aria-live="polite">
           <div><b>{lv?.units ?? 0}</b><span>New units, this run</span></div>
-          <div><b>{Math.max(0, (sh.eff?.units ?? 0) - (running ? 0 : (lv?.units ?? 0)))}</b><span>{running ? 'Units used, this token' : 'Units used before this run'}</span></div>
+          <div><b>{Math.max(0, (sh.eff?.units ?? 0) - (running ? 0 : (lv?.units ?? 0)))}</b><span>{running ? 'Units used, all runs' : 'Units used, earlier runs'}</span></div>
           <div><b>{lv?.pbc_requests ?? 0}</b><span>New evidence requests</span></div>
           <div><b>{lv?.downloads ?? 0}</b><span>Files downloaded</span></div>
           <div><b>{lv?.llm_calls ?? 0}</b><span>Model calls</span></div>

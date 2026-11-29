@@ -156,14 +156,14 @@ def run_pipeline(settings: Settings, db: Database, job: Job) -> None:
             cap = min(RULESET_CAP, max(0, (budget or 0) - units_spent(db, ds, fp)))
             log(f"Round 1: one entry per lead from the free rules. Round 2: follow each documented act to the money. "
                 f"Limit for this run: {cap} units.")
-            res = finalrules.run(settings, db, ds, max_units=cap, say=log, use_model=job.use_model)
+            res = finalrules.run(settings, db, ds, max_units=cap, say=log, use_model=job.use_model, stop=job.stop.is_set)
         else:                                    # no spending: re-apply the rules to the documents already held (0 units)
             log("Requests are off: applying the evidence rules to the documents on file (0 units).")
             finalrules.prepare(settings, ds)
             extract_all(settings, db, ds, use_model=job.use_model)
             e = finalrules.export_docs(settings, db, ds)
             log(f"On file: {e['documents']:,} documents for {e['entries']:,} entries.")
-            res = finalrules.dry_run(settings, ds, say=log)
+            res = finalrules.dry_run(settings, ds, say=log, stop=job.stop.is_set)
             log(f"Still to request: {len(res['round1'])} round-1 and {len(res['round2'])} round-2 entries.")
         st = finalrules.store(settings, db, ds)
         log(f"Evidence rules: {st['findings']:,} findings, {st['ready']} people pass the evidence gate.")
@@ -199,6 +199,9 @@ def run_pipeline(settings: Settings, db: Database, job: Job) -> None:
         job.status = "done"
     except Stopped:
         job.log("Stopped on request before this stage.", "warn")
+        job.status = "stopped"
+    except finalrules.StopRequested:
+        job.log("Stopped on request. Nothing was sent.", "warn")
         job.status = "stopped"
     except Exception as e:
         job.log(f"Failed: {type(e).__name__}: {e}"[:500], "error")

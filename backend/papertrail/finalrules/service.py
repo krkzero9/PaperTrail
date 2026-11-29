@@ -136,8 +136,66 @@ PARTS = [("free_screens.log", "ledger rules F1-F5 across every ledger line"), ("
          ("rules_ext_r1.log", "extended evidence rules"), ("", "evidence gate and drafts")]
 
 
+class StopRequested(Exception):
+    """The person pressed Stop while the rule set was working."""
+
+
+# what the ledger rules (run_case.py stage 1) write; they depend only on the free downloads, the rule scripts and
+# which entries are on file, so they are kept and reused while none of those changed
+FREE_FILES = ["request_plan.csv", "reserve_F4b.csv", "free_rules.md", "request_list.csv", "free_assessment.md",
+              "request_plan_ext.csv", "free_rules_ext.md", "free_screens.log", "free_assessment.log", "free_screens_ext.log"]
+
+
+def _free_key(ws: Path, dataset: str) -> str:
+    import hashlib
+    d = ws / "data" / dataset
+    h = hashlib.sha256()
+    for f in (d / "ledger.csv", d / "records" / "index.csv"):
+        st = f.resolve().stat()
+        h.update(f"{f.name}|{st.st_size}|{st.st_mtime_ns}\n".encode())
+    for f in sorted((ws / "analysis").glob("free_*.py")) + [ws / "scripts" / "field_aliases.json"]:
+        h.update(f.read_bytes())
+    h.update("\n".join(sorted(x.stem for x in (d / "pbc").glob("*.json"))).encode())
+    return h.hexdigest()
+
+
+def _free_cache(ws: Path, dataset: str) -> Path:
+    return ws / "analysis" / "free_cache" / dataset
+
+
+def save_free(settings: Settings, dataset: str, key: str | None = None) -> bool:
+    """Keep the ledger-rule outputs of the run that just finished."""
+    ws = workspace(settings)
+    out, c = ws / "analysis" / "out" / dataset, _free_cache(ws, dataset)
+    if not (out / "request_plan.csv").exists():
+        return False
+    shutil.rmtree(c, ignore_errors=True)
+    c.mkdir(parents=True)
+    for name in FREE_FILES:
+        if (out / name).exists():
+            shutil.copy2(out / name, c / name)
+    (c / "key.txt").write_text(key or _free_key(ws, dataset))
+    return True
+
+
+def restore_free(settings: Settings, dataset: str) -> bool:
+    """Put the kept ledger-rule outputs back if the ledger, the records, the rules and the entries on file are unchanged."""
+    ws = workspace(settings)
+    out, c = ws / "analysis" / "out" / dataset, _free_cache(ws, dataset)
+    try:
+        if not (c / "key.txt").exists() or (c / "key.txt").read_text() != _free_key(ws, dataset):
+            return False
+    except OSError:
+        return False
+    out.mkdir(parents=True, exist_ok=True)
+    for f in c.iterdir():
+        if f.name != "key.txt":
+            shutil.copy2(f, out / f.name)
+    return True
+
+
 def dry_run(settings: Settings, dataset: str, skip_free: bool = False, timeout: int = 1800,
-            say: Callable[[str], None] | None = None) -> dict:
+            say: Callable[[str], None] | None = None, stop: Callable[[], bool] | None = None) -> dict:
     """analysis/run_case.py <ds> (never --spend): what it would request next, and who is accusation-ready.
     With `say`, reports which part is running every 20 s (the free rules take minutes on a large ledger)."""
     import tempfile
@@ -149,6 +207,14 @@ def dry_run(settings: Settings, dataset: str, skip_free: bool = False, timeout: 
     for name, _ in PARTS:                                        # this run's logs only
         if name and not (skip_free and name.startswith("free_")):
             (out / name).unlink(missing_ok=True)
+    key = None
+    if not skip_free:
+        if restore_free(settings, dataset):
+            skip_free = True
+            if say:
+                say("Ledger, records and rules are unchanged since the last run: reusing its ledger-rule results (0 units).")
+        else:
+            key = _free_key(ws, dataset)
     cmd = [sys.executable, "-P", "analysis/run_case.py", dataset] + (["--skip-free"] if skip_free else [])
     t0 = time.time()
     with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as buf:
@@ -159,6 +225,10 @@ def dry_run(settings: Settings, dataset: str, skip_free: bool = False, timeout: 
             if time.time() - t0 > timeout:
                 p.kill()
                 raise RuntimeError(f"run_case.py did not finish in {timeout} s")
+            if stop and stop():
+                subprocess.run(["pkill", "-P", str(p.pid)], check=False)     # the rule script it is running
+                p.kill()
+                raise StopRequested
             part = next((label for name, label in PARTS if not name or not (out / name).exists()), "")
             if say and (part != told or time.time() - last >= 20):
                 say(f"Working: {part} ({time.time() - t0:.0f} s elapsed, 0 units)")
@@ -168,6 +238,8 @@ def dry_run(settings: Settings, dataset: str, skip_free: bool = False, timeout: 
     (out / "run_case.log").write_text(text, encoding="utf-8")
     if p.returncode != 0:
         raise RuntimeError(f"run_case.py exit {p.returncode}: {text.strip().splitlines()[-1:]}")
+    if key:
+        save_free(settings, dataset, key)
     cached = {p.stem for p in (ws / "data" / dataset / "pbc").glob("*.json")}
     round1 = []
     if (out / "case_leads.csv").exists():
@@ -182,7 +254,7 @@ def dry_run(settings: Settings, dataset: str, skip_free: bool = False, timeout: 
 
 
 def run(settings: Settings, db: Database, dataset: str, max_units: int, say: Callable[[str], None] = print,
-        use_model: bool = True, max_rounds: int = 4) -> dict:
+        use_model: bool = True, max_rounds: int = 4, stop: Callable[[], bool] | None = None) -> dict:
     """Round 1, then round 2 until nothing new is asked for. Stops at max_units (spent in this run)."""
     from papertrail.docs.service import entries_plan, execute_plan, token_fingerprint, units_spent
     from papertrail.llm.extract import extract_all
@@ -214,13 +286,13 @@ def run(settings: Settings, db: Database, dataset: str, max_units: int, say: Cal
     e = export_docs(settings, db, dataset)
     say(f"On file: {e['documents']:,} documents for {e['entries']:,} entries.")
     say("Applying the ledger rules to every ledger line (a few minutes on a large ledger, 0 units).")
-    res = dry_run(settings, dataset, say=say)
+    res = dry_run(settings, dataset, say=say, stop=stop)
     say(f"Ledger rules done: {len(res['round1'])} round-1 entries still to request.")
     fetch(res["round1"], "round 1")
     for i in range(1, max_rounds + 1):
         e = export_docs(settings, db, dataset)
         say(f"On file: {e['documents']:,} documents for {e['entries']:,} entries.")
-        res = dry_run(settings, dataset, skip_free=True, say=say)
+        res = dry_run(settings, dataset, skip_free=True, say=say, stop=stop)
         store(settings, db, dataset)
         say(f"After round {i}: {len(res['drafts'])} people pass the evidence gate; the next round needs {len(res['round2'])} entries.")
         if not res["round2"] or not fetch(res["round2"], f"round 2.{i}"):
