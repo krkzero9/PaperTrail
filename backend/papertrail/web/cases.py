@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from papertrail.cases.judge import build_cases
 from papertrail.config import Settings, require_dataset
-from papertrail.db import APP_SCHEMA, Database
+from papertrail.db import APP_SCHEMA, Database, qualified
 from papertrail.llm.extract import extract_all
 from papertrail.llm.models import token_totals
 from papertrail.web.deps import db_dep, settings_dep
@@ -145,7 +146,7 @@ def ledger_entry(dataset: str, entry_id: str, db: Database = Depends(db_dep)) ->
     """The exact source ledger lines of one entry (by _row number in the ingested file), plus its documents."""
     name = _ds(dataset)
     with db.connect() as con:
-        cur = con.execute(f"SELECT * FROM {name}._entries WHERE entry_id = ?", [entry_id])
+        cur = con.execute(f"SELECT * FROM {qualified(name, '_entries')} WHERE entry_id = ?", [entry_id])
         row = cur.fetchone()
         if not row:
             raise HTTPException(404, f"entry {entry_id} not in the {name} ledger")
@@ -154,8 +155,11 @@ def ledger_entry(dataset: str, entry_id: str, db: Database = Depends(db_dep)) ->
         table = con.execute(f"SELECT table_name, source_path FROM {APP_SCHEMA}.ingest_tables WHERE dataset = ? AND kind = 'ledger'",
                             [name]).fetchone()
         lines = []
+        if table and not re.fullmatch(r"[a-z0-9_]{1,128}", table[0] or ""):
+            raise HTTPException(500, "ingest catalog holds an unexpected table name")   # ingest only writes [a-z0-9_]
         if table:
-            lc = con.execute(f'SELECT * FROM {name}."{table[0]}" WHERE _row IN (SELECT unnest(?)) ORDER BY _row',
+            # dataset validated by _ds, table name from our own ingest catalog: both only through qualified() (quoted)
+            lc = con.execute(f"SELECT * FROM {qualified(name, table[0])} WHERE _row IN (SELECT unnest(?)) ORDER BY _row",
                              [entry["line_rows"]])
             cols = [c[0] for c in lc.description]
             lines = [{c: (str(v) if v is not None and not isinstance(v, (int, float, str, bool)) else v) for c, v in zip(cols, r)}

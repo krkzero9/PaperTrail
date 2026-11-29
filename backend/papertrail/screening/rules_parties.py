@@ -3,6 +3,7 @@ corruption, financial statement fraud)."""
 
 from __future__ import annotations
 
+from papertrail.db import ident
 from papertrail.screening.base import Rule, RuleContext, Skip, ids, money, one, people, who
 from papertrail.screening.records import norm_sql
 
@@ -339,13 +340,16 @@ class SharedContactDetails(Rule):
             a = next((c for c in st if re.search(pat, c, re.I)), None)
             b = next((c for c in su if re.search(pat, c, re.I)), None)
             if a and b:
+                # column names come from downloaded CSV headers (untrusted): only through ident() (quotes escaped);
+                # `kind` is one of the fixed FIELDS keys, passed as a SQL literal
                 sc, uc = ctx.catalog.found["staff"].columns, ctx.catalog.found["suppliers"].columns
+                sa, ub = f"s.{ident(a)}", f"u.{ident(b)}"
                 unions.append(f"""
-                SELECT '{kind}' AS field, CAST(s."{sc['person_id']}" AS VARCHAR) AS person_id,
-                       CAST(u."{uc['party_id']}" AS VARCHAR) AS party_id, CAST(u."{uc['name']}" AS VARCHAR) AS party_name,
-                       CAST(s."{a}" AS VARCHAR) AS value
+                SELECT {ctx.lit(kind)} AS field, CAST(s.{ident(sc['person_id'])} AS VARCHAR) AS person_id,
+                       CAST(u.{ident(uc['party_id'])} AS VARCHAR) AS party_id, CAST(u.{ident(uc['name'])} AS VARCHAR) AS party_name,
+                       CAST({sa} AS VARCHAR) AS value
                 FROM {ctx.t(ctx.catalog.found['staff'].table)} s JOIN {ctx.t(ctx.catalog.found['suppliers'].table)} u
-                  ON {norm_sql(f's."{a}"')} = {norm_sql(f'u."{b}"')} AND {norm_sql(f's."{a}"')} <> ''""")
+                  ON {norm_sql(sa)} = {norm_sql(ub)} AND {norm_sql(sa)} <> ''""")
         if not unions:
             raise Skip("records have no bank/address/phone/email fields for both staff and suppliers; "
                        "this test runs on PBC documents instead")

@@ -13,6 +13,8 @@ The Aikido scan is run by the team in Aikido's web app. Findings are fixed one b
 | # | Finding (Aikido) | Fix (one line) | Status |
 |---|---|---|---|
 | 1 | SQL injection: `insert_parquet` builds `INSERT INTO {table}` from a string (`clickhouse/client.py`) | Table references are now built only by `table_ref(database, table)`: each part must match `^[A-Za-z0-9_]{1,128}$` (else `ValueError("Invalid input")`) and is double-quoted; also used for the loader's DROP / CREATE / COUNT. Aikido's AI patch was NOT applied as-is: it validated the already-quoted `"db"."table"` string and would have rejected every load | fixed |
+| 2 | Critical – SQL injection: `SHARED_CONTACT_DETAILS` rule put CSV column names into SQL inside raw `"..."` (`screening/rules_parties.py:344`) | Column names come from downloaded record headers (untrusted): now only through `ident()` (double quotes escaped); the field label goes in via `ctx.lit()`. Same hits before/after (339) | fixed |
+| 3 | High – SQL injection: ledger-entry route put the ledger table name into SQL inside raw `"..."` (`web/cases.py:158`) | Table reference built with `qualified()` (quoted, escaped) and the catalog name must match `^[a-z0-9_]{1,128}$` (ingest only writes those); `_entries` lookup quoted the same way | fixed |
 
 ## Repo prepared for the scan (2026-11-29)
 
