@@ -147,15 +147,18 @@ class GeminiModel:
         return ModelReply(data, model, tin, tout, ms, cost)
 
 
-def token_totals(db: Database, dataset: str, case: str | None = None) -> dict:
+def token_totals(db: Database, dataset: str, case: str | None = None, also: list[str] | None = None) -> dict:
+    """Per step / tier / model totals. With `case`: that person's calls plus `also` (the IDs the per-document
+    steps log as case: the case's document IDs and entry IDs), so a case's tokens include reading its documents."""
     _ddl(db)
     q = f"""SELECT step, tier, model, count(*), sum(tokens_in), sum(tokens_out), sum(cost_usd), sum(latency_ms),
                    count(*) FILTER (WHERE status <> 'ok')
             FROM {APP_SCHEMA}.llm_calls WHERE dataset = ?"""
     args: list = [dataset]
     if case:
-        q += " AND case_id = ?"
-        args.append(case)
+        ids = [case, *sorted(set(also or []) - {case})]
+        q += f" AND case_id IN ({', '.join('?' * len(ids))})"
+        args += ids
     with db.connect() as con:
         rows = con.execute(q + " GROUP BY 1, 2, 3 ORDER BY 2, 1", args).fetchall()
     steps = [{"step": r[0], "tier": r[1], "model": r[2], "calls": r[3], "tokens_in": r[4] or 0, "tokens_out": r[5] or 0,
@@ -163,12 +166,19 @@ def token_totals(db: Database, dataset: str, case: str | None = None) -> dict:
     # cached replies are logged with status 'cached' and 0 tokens; they are not errors
     with db.connect() as con:
         cached = con.execute(f"SELECT step, tier, count(*) FROM {APP_SCHEMA}.llm_calls WHERE dataset = ? AND status = 'cached'"
-                             + (" AND case_id = ?" if case else "") + " GROUP BY 1, 2", args).fetchall()
+                             + (f" AND case_id IN ({', '.join('?' * (len(args) - 1))})" if case else "") + " GROUP BY 1, 2",
+                             args).fetchall()
     for st in steps:
         n = next((c[2] for c in cached if c[0] == st["step"] and c[1] == st["tier"]), 0)
         st["cached"], st["errors"] = n, max(0, st["errors"] - n)
     return {"steps": steps, "tokens_in": sum(s["tokens_in"] for s in steps), "tokens_out": sum(s["tokens_out"] for s in steps),
             "cost_usd": round(sum(s["cost_usd"] for s in steps), 6), "calls": sum(s["calls"] for s in steps)}
+
+
+# All model calls go through the router: it picks the model for a tier from config.yaml (llm.models), applies the
+# JSON schema / temperature 0 / token limits, caches by prompt (documents: by document ID + checksum), and writes the
+# token ledger (app.llm_calls). The Gemini REST client is the router's only backend.
+ModelRouter = GeminiModel
 
 
 def check_connection(settings: Settings, db: Database, client: httpx.Client | None = None) -> dict:
