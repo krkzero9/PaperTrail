@@ -22,6 +22,7 @@ export default defineConfig({
       '/efficiency': backend,
       '/cases': backend,
       '/health': backend,
+      '/runlog': backend, '/triage': backend, '/extract': backend, '/clickhouse': backend, '/metrics': backend,
       '/auth': backend,
     },
   },

@@ -22,6 +22,9 @@ dev = [
     "pytest>=8",
     "respx>=0.21",
 ]
+clickhouse = [
+    "sqlglot>=25",      # DuckDB -> ClickHouse SQL for the screening rules (ClickHouse runs alongside DuckDB)
+]
 ml = [
     "pandas>=2.2",
     "scikit-learn>=1.5",

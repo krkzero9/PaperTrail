@@ -84,12 +84,12 @@ class JustBelowThreshold(Rule):
 
     def sql(self, ctx: RuleContext) -> str:
         th = sorted({float(t) for t in ctx.cfg.thresholds if t > 0})
-        values = ", ".join(f"({t})" for t in th)
+        values = ", ".join(f"{t}::DOUBLE" for t in th)      # unnest of a list: portable to ClickHouse (arrayJoin)
         lim = (f" UNION SELECT DISTINCT approval_limit FROM {ctx.t('_limits')} WHERE approval_limit > 0"
                if ctx.catalog.has("limits") else "")
         band, k = ctx.cfg.below_threshold_band, ctx.cfg.min_hits_per_person
         return f"""
-        WITH t AS (SELECT col0 AS thr FROM (VALUES {values}){lim}),
+        WITH t AS (SELECT unnest([{values}]) AS thr{lim}),
              m AS (SELECT * FROM {ctx.E} WHERE manual AND amount > 0),
              b AS (SELECT m.entry_id, m.preparer_id, m.preparer_name, m.source, m.amount, t.thr,
                           m.amount >= t.thr * (1 - {band}) AND m.amount < t.thr AS below
@@ -182,10 +182,11 @@ class SurnameMatch(Rule):
     def sql(self, ctx: RuleContext) -> str:
         S = ctx.t("_staff")
         return f"""
-        WITH p AS (SELECT e.entry_id, e.amount, e.counterparty, e.cp_norm, x.pid, x.role
-                   FROM {ctx.E} e, LATERAL (SELECT unnest([e.preparer_id, e.approver_id]) AS pid,
-                                                   unnest(['preparer', 'approver']) AS role) x
-                   WHERE e.cp_norm <> '' AND x.pid IS NOT NULL),
+        WITH p AS (SELECT * FROM (
+                     SELECT e.entry_id, e.amount, e.counterparty, e.cp_norm, e.preparer_id AS pid, 'preparer' AS role FROM {ctx.E} e
+                     UNION ALL
+                     SELECT e.entry_id, e.amount, e.counterparty, e.cp_norm, e.approver_id AS pid, 'approver' AS role FROM {ctx.E} e) u
+                   WHERE u.cp_norm <> '' AND u.pid IS NOT NULL),
              sn AS (SELECT person_id, name, name_norm, list_last(string_split(name_norm, ' ')) AS surname FROM {S})
         SELECT p.pid || '|' || p.cp_norm AS hit_key, {one('p.pid', 'shares_surname')} AS persons,
                {ids('p.entry_id')} AS entry_ids, sum(p.amount) AS amount,

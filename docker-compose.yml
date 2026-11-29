@@ -1,0 +1,21 @@
+# ClickHouse runs ALONGSIDE DuckDB: DuckDB stays the default engine; ClickHouse runs the same screening rules
+# on the same data for speed at ~1M rows. Start: docker compose up -d clickhouse
+# Password from .env (CLICKHOUSE_PASSWORD); data lives in ./data/clickhouse (git-ignored with data/).
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    container_name: papertrail-clickhouse
+    ports:
+      - "127.0.0.1:8123:8123"     # HTTP interface, local only
+    environment:
+      CLICKHOUSE_USER: papertrail
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD in .env}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "0"
+    volumes:
+      - ./data/clickhouse:/var/lib/clickhouse
+    ulimits:
+      nofile: {soft: 262144, hard: 262144}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8123/ping"]
+      interval: 5s
+      retries: 20
