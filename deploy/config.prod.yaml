@@ -1,0 +1,8 @@
+# Overlay on backend/config.yaml for the droplet (only keys that differ). Loaded via PAPERTRAIL_CONFIG_OVERLAY.
+accuse:
+  ui_origins: ["https://papertrail-snowy-kappa.vercel.app"]
+auth:
+  enabled: true
+  secure_cookie: true
+clickhouse:
+  url: http://clickhouse:8123

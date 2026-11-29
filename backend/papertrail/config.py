@@ -5,6 +5,7 @@ Secrets are SecretStr so they never show up in logs, reprs or API responses.
 
 from __future__ import annotations
 
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -76,6 +77,7 @@ class PbcConfig(BaseModel):
     min_signals: int = 2                 # accuracy rule (a): fewer independent signals can never be accused -> no units
     batch_size: int = 1                  # 1 ID per request: each document maps to exactly one entry
     download_documents: bool = True
+    scheme_sweep: dict = Field(default_factory=dict)   # overrides of docs.service.SCHEME_DEFAULTS (account/memo wording)
 
 
 class ScoringConfig(BaseModel):
@@ -181,11 +183,22 @@ class Settings(BaseModel):
         return self.data_dir / require_dataset(dataset)
 
 
+def _merge(base: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for k, v in extra.items():
+        out[k] = _merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
 def load_settings(config_path: Path | None = None, **overrides: Any) -> Settings:
     path = config_path or (BACKEND_DIR / "config.yaml")
     raw: dict[str, Any] = {}
     if path.exists():
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    # deployment overlay (e.g. deploy/config.prod.yaml): only the keys that differ from config.yaml
+    overlay = os.environ.get("PAPERTRAIL_CONFIG_OVERLAY")
+    if overlay and config_path is None and Path(overlay).exists():
+        raw = _merge(raw, yaml.safe_load(Path(overlay).read_text(encoding="utf-8")) or {})
     raw.update(overrides)
     return Settings(**raw).resolved()
 

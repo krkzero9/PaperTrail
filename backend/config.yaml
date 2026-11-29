@@ -51,14 +51,14 @@ screening:
 
 pbc:
   # Hard cap of metered units per dataset. The client refuses any request that would go over it.
-  budgets: {practice: 400, final: 40}   # practice 400: user said ignore units for the practice search (2026-11-29); final stays tight
+  budgets: {practice: 400, final: 500}   # 2026-11-29: user said do not limit units on the final either ("get whatever details needed from the PBC")
   # team = count the server's total for the whole team (strict); own = only what PaperTrail spent
   budget_scope: {practice: team, final: team}   # fresh practice token: server count = ours
   default_budget: 30
-  entries_per_candidate: 3      # documents for the 1-3 entries that would change the decision most
-  entries_per_lead: 1
-  lead_min_score: 0.4
-  min_signals: 2                # people with fewer independent signals get no documents (they can never be accused)
+  entries_per_candidate: 5      # final 2026-11-29: widened (user: do not limit the PBC search)
+  entries_per_lead: 2
+  lead_min_score: 0.2
+  min_signals: 1                # widened for the search; ACCUSING still needs 2 independent signals (judge.py)
   batch_size: 1                 # same cost per ID; 1 per request keeps each document tied to its entry
   download_documents: true
 

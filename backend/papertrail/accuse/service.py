@@ -61,6 +61,9 @@ def _support_signals(case: dict) -> list[dict]:
     return [s for s in _strong_signals(case) if id(s) not in cleared]
 
 
+OWN_ENTRY_KINDS = {"overclaim", "overclaim_confirmed", "approval_as_other", "shared_remittance", "unearned_payout", "self_release", "capitalised_for_bonus", "capex_admitted", "ghost_paid_to_creator", "payee_into_own_account", "count_raised_own_figures", "stock_bonus_depends", "count_support_missing"}
+
+
 def _pick_evidence(db: Database, dataset: str, case: dict, max_entries: int = 25) -> tuple[list[str], list[str]]:
     """Entries: those the key findings point at, then the person's strongest signals. Documents: the ones
     behind key findings first, then other held documents for those entries. Only documents we received."""
@@ -71,11 +74,15 @@ def _pick_evidence(db: Database, dataset: str, case: dict, max_entries: int = 25
     cleared_entries = {e for s in _cleared_signals(case) for e in s["entry_ids"]}
     for i in key_idx:
         f = findings[i]
+        # an over-claim / impersonation finding points at the very entry the fraud is on (e.g. the person's own expense
+        # claim, which is otherwise "cleared" as a normal reimbursement): keep it
+        own_fraud = f["kind"] in OWN_ENTRY_KINDS
         for e in [f.get("entry_id")] + list(f.get("related_entries") or []):
-            if e and e not in entries and e not in cleared_entries:
+            if e and e not in entries and (own_fraud or e not in cleared_entries):
                 entries.append(e)
         if f.get("document_id") and f["document_id"] not in docs:
             docs.append(f["document_id"])
+        docs += [d for d in (f.get("related_documents") or []) if d not in docs]   # e.g. the receipts behind an over-claim
     # then the entries of the signals that make the case (same entries as the key findings first)
     key_entries = set(entries)
     sigs = _support_signals(case)
@@ -169,10 +176,26 @@ def create_draft(settings: Settings, db: Database, dataset: str, person_id: str,
             raise AccuseError(f"no case for {person_id}: build cases first")
         case = json.loads(row[0])
         emp = con.execute(f"SELECT employee_no FROM {dataset}._staff WHERE person_id = ?", [person_id]).fetchone()
-    entries, docs = _pick_evidence(db, dataset, case, settings.accuse.max_entries)
-    if not entries or not docs:
-        raise AccuseError("an accusation needs at least one entry and one document we received")
-    reasoning, source = template_reasoning(case, entries, docs), "template (tier 0)"
+    rdy = None
+    if (case.get("ruleset") or {}).get("ready"):       # the final rule set's own draft: its entries, documents, findings
+        from papertrail.finalrules.service import ruleset_view
+        rdy = ruleset_view(db, dataset)["ready"].get(person_id)
+    if rdy:
+        with db.connect() as con:                      # only documents we actually received may be cited
+            held = {r[0] for r in con.execute(f"""SELECT document_id FROM {APP_SCHEMA}.documents WHERE dataset = ?
+                                                  AND list_contains(?, document_id)""", [dataset, rdy["document_ids"]]).fetchall()}
+        entries = list(dict.fromkeys(rdy["transaction_ids"]))[:100]
+        docs = [d for d in dict.fromkeys(rdy["document_ids"]) if d in held][:20]
+        if not entries or not docs:
+            raise AccuseError("an accusation needs at least one entry and one document we received")
+        nearby = "; ".join(f"{c.get('name', '')} ({c.get('title', '')}) only processed the entries" for c in case.get("cleared_nearby", [])[:3])
+        reasoning = _fit(rdy["reasoning"] + (f" Not accused: {nearby}." if nearby else ""))
+        source, use_model = "final rule set (tier 0, no model)", False
+    else:
+        entries, docs = _pick_evidence(db, dataset, case, settings.accuse.max_entries)
+        if not entries or not docs:
+            raise AccuseError("an accusation needs at least one entry and one document we received")
+        reasoning, source = template_reasoning(case, entries, docs), "template (tier 0)"
     if use_model:
         try:
             m = model or GeminiModel(settings, db, dataset)
@@ -187,7 +210,8 @@ def create_draft(settings: Settings, db: Database, dataset: str, person_id: str,
             reasoning, source = _fit(r.data["reasoning"]), f"{r.model} (tier 3)"
         except (ModelUnavailable, KeyError) as e:
             log.info("reasoning model unavailable, using template: %s", e)
-    rules = sorted({s["rule_id"] for s in _support_signals(case)} | {f["kind"] for f in case["findings"] if f["kind"] in ("redirected_payee", "purchase_sod")})
+    rules = sorted({s["rule_id"] for s in _support_signals(case)} | {f["kind"] for f in case["findings"] if f["kind"] in ("redirected_payee", "purchase_sod")}
+                   | set((rdy or {}).get("money_rules", [])) | set((rdy or {}).get("acts", [])))
     draft_id = "draft-" + hashlib.sha256(f"{dataset}|{person_id}|{','.join(entries)}|{','.join(docs)}".encode()).hexdigest()[:12]
     with db.write() as con:
         existing = con.execute(f"SELECT status FROM {APP_SCHEMA}.accusation_drafts WHERE draft_id = ?", [draft_id]).fetchone()
@@ -214,6 +238,10 @@ def draft_all(settings: Settings, db: Database, dataset: str, min_confidence: fl
     with db.connect() as con:
         people = [r[0] for r in con.execute(f"""SELECT person_id FROM {APP_SCHEMA}.cases WHERE dataset = ?
                     AND verdict = 'knowing' AND confidence >= ? ORDER BY confidence DESC""", [dataset, thr]).fetchall()]
+        # someone already accused (and not withdrawn) gets no second draft: one accusation per person
+        done = {r[0] for r in con.execute(f"""SELECT person_id FROM {APP_SCHEMA}.accusation_drafts
+                                              WHERE dataset = ? AND status IN ('submitted', 'sending')""", [dataset]).fetchall()}
+    people = [p for p in people if p not in done]
     out = []
     for p in people:
         try:
@@ -261,6 +289,36 @@ def reject_draft(db: Database, draft_id: str, by: str) -> dict:
     with db.write() as con:
         con.execute(f"""UPDATE {APP_SCHEMA}.accusation_drafts SET status = 'rejected', approved_by = ?,
                         approval_token_hash = NULL WHERE draft_id = ? AND status = 'draft'""", [by, draft_id])
+    return get_draft(db, draft_id)
+
+
+def edit_draft(db: Database, draft_id: str, *, by: str, reasoning: str | None = None,
+               transaction_ids: list[str] | None = None, document_ids: list[str] | None = None) -> dict:
+    """The auditor edits an open draft before signing: rewrite the reasoning, or REMOVE entries / documents.
+    Nothing can be added (every ID stays one the pipeline chose and, for documents, one we received).
+    Any approval token already issued is cleared, so the edited version must be reviewed again."""
+    d = get_draft(db, draft_id)
+    if d["status"] != "draft":
+        raise AccuseError(f"draft is {d['status']}: only an open draft can be edited")
+    tx, docs, text = d["transaction_ids"], d["document_ids"], d["reasoning"]
+    if transaction_ids is not None:
+        if not transaction_ids or not set(transaction_ids) <= set(tx):
+            raise AccuseError("entries can only be removed (keep at least one, add none)")
+        tx = [t for t in tx if t in set(transaction_ids)]
+    if document_ids is not None:
+        if not document_ids or not set(document_ids) <= set(docs):
+            raise AccuseError("documents can only be removed (keep at least one, add none)")
+        docs = [x for x in docs if x in set(document_ids)]
+    if reasoning is not None:
+        text = reasoning.strip()
+        if not MIN_REASON <= len(text) <= MAX_REASON:
+            raise AccuseError(f"reasoning must be {MIN_REASON}-{MAX_REASON} characters")
+    source = d["reasoning_source"] if reasoning is None or text == d["reasoning"] else f"edited by {by}"
+    with db.write() as con:
+        con.execute(f"""UPDATE {APP_SCHEMA}.accusation_drafts SET transaction_ids = ?, document_ids = ?, reasoning = ?,
+                        reasoning_source = ?, approval_token_hash = NULL WHERE draft_id = ? AND status = 'draft'""",
+                    [tx, docs, text, source, draft_id])
+    log.info("draft %s edited by %s: %d entries, %d documents", draft_id, by, len(tx), len(docs))
     return get_draft(db, draft_id)
 
 

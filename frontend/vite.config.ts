@@ -2,7 +2,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
 // Backend (FastAPI) runs on 127.0.0.1:8000; the dev server forwards API paths to it.
-const backend = 'http://127.0.0.1:8000'
+const backend = process.env.PT_BACKEND ?? 'http://127.0.0.1:8000'
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -23,7 +23,7 @@ export default defineConfig({
       '/cases': backend,
       '/health': backend,
       '/runlog': backend, '/triage': backend, '/extract': backend, '/clickhouse': backend, '/metrics': backend,
-      '/auth': backend,
+      '/auth': backend, '/pipeline': backend,
     },
   },
 })

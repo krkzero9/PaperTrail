@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import logging
 
+import duckdb
+
 import re
 from urllib.parse import unquote
 
@@ -15,7 +17,7 @@ from papertrail.web.deps import settings_dep
 def get_settings_origins() -> list[str]:
     return settings_dep().accuse.ui_origins
 
-from papertrail.web import accuse, admin, auth, cases, docs, screening, suspects, clickhouse
+from papertrail.web import accuse, admin, auth, cases, docs, screening, suspects, clickhouse, jobs
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -71,6 +73,14 @@ async def require_login(request: Request, call_next):
 app.add_middleware(CORSMiddleware, allow_origins=list(get_settings_origins()), allow_credentials=True,
                    allow_methods=["GET", "POST", "DELETE"], allow_headers=["Content-Type", "X-PaperTrail-UI"])
 
+@app.exception_handler(duckdb.CatalogException)
+async def _missing_table(request, exc):          # e.g. the books were reloaded: screening tables are gone until Screen runs
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=409, content={
+        "detail": "This needs tables that are not built yet for this dataset. Run 'Screen the ledger' and 'Rank the suspects' "
+                  "on the Pipeline page first (loading the books again clears them)."})
+
+
 app.include_router(admin.router)
 app.include_router(screening.router)
 app.include_router(suspects.router)
@@ -79,6 +89,7 @@ app.include_router(cases.router)
 app.include_router(accuse.router)
 app.include_router(auth.router)
 app.include_router(clickhouse.router)
+app.include_router(jobs.router)
 
 
 @app.get("/health")

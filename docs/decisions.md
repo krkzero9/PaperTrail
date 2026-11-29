@@ -339,3 +339,62 @@ Practice has no counterparty column: counterparties must be parsed from the memo
 
 **Practice ingest result:** 107,930 ledger lines / 45,165 entries, debits = credits = 713,535,791.23,
 0 unbalanced entries, 36 record tables, 52 PDF/HTML files catalogued, 2 downloads logged at 0 units.
+
+## 2026-11-29: final run, judge speed-up, document rules
+
+- Final: 424 PBC units (round 1 133, party sweep 200, round 2 91), 3,936 documents (3,735 read by code, 201 by
+  Flash-Lite). LLM ≈ $0.53. Units cap raised to 500 at the user's request.
+- Judge speed: `PersonIndex.people_in` built a regex per staff name per call (3.6M compiles); now a substring test on
+  normalised text plus a per-text cache. Same matches; 3 suspects 470 s -> 1.3 s, full final judge 33 min -> ~25 s.
+- PBC batching kept at 1: the PBC response does not say which entry each document belongs to, so batching would tie
+  every document to every entry in the batch (breaks traceability) and hits the 50-docs-per-response limit.
+- Own account rule: an account a document shows is held by the employee themself is `own_account` (weak), never a
+  benefit. Cleared practice false positives (Robert E. Langman, Mateo D. Garwick, Clara Y. Whitson).
+- New document rules (evidence.document_rule_findings, judge.py): `overclaim` (claim line above the receipt total),
+  `overclaim_confirmed` (claimant queried about the difference, replied "as submitted"), `approval_as_other`,
+  `shared_remittance`, `payroll_bank_by_other` (lead only; cleared when the employee's correspondence says they asked).
+  Declared interests in `_disclosures` turn `owns_party` / `paid_to_insider` into `declared` (weak).
+  Practice unchanged (Clara N. Merwell, Mateo Y. Thornley). Final: 0 hits for approval_as_other / shared_remittance.
+- Final verdicts (rules + Gemini): knowing 0.98 Emil T. Fairwood (duplicate invoices, overrides, payment re-routed to
+  ACCT-269441400190), Quinn F. Halbrook and Ganthel the Destroyer (over-claimed expenses, confirmed after query).
+  Drafts made; none sent (human sign-off only).
+- 2026-11-29 (later): from the team's rules_ext.py, added `unearned_payout` (incentive paid although booked revenue minus
+  invoices credited after the period is below target) and `self_release` (the sales rep released the billing hold on
+  their own order by override = billed before shipment). Knowing only with both; unearned alone is a lead (genuine
+  returns also credit invoices), self_release alone is a lead (Laura S. Fairley, Vera M. Aldley met target).
+  Final: Chloe A. Marlstead, Sofia M. Thornton, Tomas L. Fairstead knowing 0.98 (clawback recorded later does not clear).
+  Not ported: OWN1 (= our owns_party), DIV1/DIV2 (= genuine_payee / redirected_payee / paid_to_insider), doctext.py
+  (our parser already reads the dotted-leader label/value layout), run_case.py round-2 payslip requests (costs units;
+  only option left to resolve the payroll-administrator leads). Practice unchanged.
+
+## 2026-11-29: the team's rule engine merged (UtkarshMidha/PaperTrail @ ab381ac)
+- Vendored unchanged in `backend/papertrail/teamrules/vendor/` (rules.py, actions.py, links.py, doctext.py, RULES.md).
+  `teamrules/service.py` builds the folder layout they read from our cache and stores rules.py's verdicts in
+  `app.team_findings`; "Read documents and judge" runs it first (0 units, 0 tokens, ~5-12 s). Every case shows it as a
+  "Second opinion" (agrees / differs); it is never counted as a new data signal (same documents).
+  Not vendored: screens.py / followups.py (team's ClickHouse Cloud); reproduced in DuckDB as `scheme_sweep_plan`
+  (S1 duplicate suppliers, S3 single-preparer wire payees, S4 in-year pay outliers, S12 count gains, S15 capitalisation).
+- Ported into our judge (generic, tested in tests/test_scheme_rules.py): CAP1 `capitalised_for_bonus` (+ override
+  approvals recorded by the person, vouchers citing a capital request excluded, `capex_admitted` reply), K1 split into
+  `count_raised_own_figures` / `stock_bonus_depends` / `count_support_missing`, PAY1-3 `ghost_paid_to_creator` /
+  `record_created_no_hire`, WIR5 `payee_into_own_account`, A1 AP-clerk trap (duplicate-check overrides with every
+  payment to the genuine supplier = not knowing).
+- Final: 71 + 3 units (scheme sweep + creators' payslips), 498 / 500 spent. 14 knowing at 0.98:
+  Fairwood, Halbrook, Ganthel, Marlstead, Thornton, Fairstead (before) + Odile S. Blackby and Zara H. Elmson (CAP1),
+  Nora K. Everwell (owns payee, approval as another), Cyrus D. Garworth, Jude L. Whitley, Zara A. Radman (ghost
+  payroll), Tara S. Stanbrook, Ivan V. Blackford (stock counts). Team engine agrees on 13; differs on Fairwood (it has
+  AMBER only: diverted payment, household not checked). Yuki R. Pemmore: AP-clerk trap, draft superseded.
+
+## 2026-11-29 (late morning): the final rule set decides; live run logs; dashboard fixes
+- `papertrail_final_rules` (F1-F13 free rules, document rules, section 7 gate) is vendored unchanged in
+  `backend/papertrail/finalrules/vendor/` and run as a DRY RUN only (`finalrules/service.py`). Documents it asks for are
+  requested by our PBC client (budget cap, idempotency, never twice, api_calls). Scans with no text layer are passed to it
+  as our tier-1 reading. Results go to `app.ruleset_findings` / `app.ruleset_ready`.
+- Verdict: when the rule set has run, ITS gate decides (money-trail rule on the person + own act, no innocent explanation
+  on the same entries). Our judge's "knowing" without the gate becomes "unclear" (clerk trap: Fairwood, Pemmore; genuine
+  returns: Fairstead). No Gemini judge or reasoning tokens; drafts use the rule set's entries, documents and findings.
+- Pipeline: Load, Screen, Rank, Request documents (final rule set, round 1 + round 2), Team rule engine (second opinion),
+  Apply the gate, Draft. Every step and the whole run are backend jobs with a live log (`jobs.py`, `web/jobs.py`).
+- New token installed 29 Nov: documents are tied to the token, the earlier token's work is archived in
+  `data/archive-059f46a8/`. Final under the new token: round 1 = 103 units (995 documents).
+- All rules in one list: `docs/rules-all.md` (102).

@@ -100,3 +100,19 @@ def document_file(dataset: str, document_id: str, settings: Settings = Depends(s
     return FileResponse(path, media_type=ctype, filename=row[1], content_disposition_type="inline",
                         headers={"Content-Security-Policy": csp, "X-Content-Type-Options": "nosniff",
                                  "X-Frame-Options": "SAMEORIGIN"})
+
+
+@router.post("/docs/{dataset}/download-missing")
+def download_missing_route(dataset: str, settings: Settings = Depends(settings_dep), db: Database = Depends(db_dep),
+                           user: str = Depends(require_reviewer)) -> dict:
+    """Free: fetch again every document we were given but whose download failed or never ran (0 units)."""
+    from papertrail.docs.service import download_missing
+    name = _ds(dataset)
+    client = PbcClient(settings, db, name)
+    try:
+        r = download_missing(settings, db, name, client)
+        return {"downloaded": r.get("downloaded", 0), "failed": len(r.get("failed") or [])}
+    except PbcError as e:
+        raise HTTPException(502, str(e)) from e
+    finally:
+        client.close()

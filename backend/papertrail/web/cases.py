@@ -29,12 +29,24 @@ def run(dataset: str, use_model: bool = True, settings: Settings = Depends(setti
         db: Database = Depends(db_dep)) -> dict:
     """Read every downloaded document (cached), then build and judge every case."""
     name = _ds(dataset)
+    with db.connect() as con:      # the judge needs the screening outputs (staff list, suspects): say so, no 500
+        have = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = ?",
+                                          [name]).fetchall()}
+    if "_staff" not in have or "_entries" not in have:
+        raise HTTPException(409, "Run 'Screen' and 'Rank' first: loading the books again cleared the screening tables "
+                                 "the judge needs (staff list, entries).")
     ext = extract_all(settings, db, name, use_model=use_model)
     if settings.llm.extract_audit.enabled:
         from papertrail.llm.extract_audit import run_audit
         run_audit(settings, db, name, use_model=use_model)
+    team = None
+    try:                           # the team's vendored document rule engine: a cross-check on every case (0 units, 0 tokens)
+        from papertrail.teamrules.service import run_engine
+        team = run_engine(settings, db, name)
+    except Exception as e:         # never block judging on the cross-check
+        team = {"error": str(e)[:300]}
     cases = build_cases(settings, db, name, use_model=use_model)
-    return {"extraction": ext, "cases": [_brief(c) for c in cases], "tokens": token_totals(db, name)}
+    return {"extraction": ext, "team_engine": team, "cases": [_brief(c) for c in cases], "tokens": token_totals(db, name)}
 
 
 def _case_entries(c: dict) -> set[str]:
@@ -49,8 +61,9 @@ def _units(c: dict, requested: set[str]) -> int:
 def _pattern(c: dict) -> tuple[str, float | None]:
     """One line for the suspects table: the strongest owned signal and the money on it."""
     owned = [s for s in c["signals"] if s["weight"] >= 0.5] or c["signals"]
-    if not owned:
-        return "", None
+    if not owned:      # found from documents only (entity sweep, rule set): the strongest finding is the pattern
+        fs = sorted(c.get("findings", []), key=lambda f: {"strong": 0, "medium": 1}.get(f.get("strength"), 2))
+        return (fs[0]["text"][:200] if fs else ""), None
     top = max(owned, key=lambda s: s["contribution"])
     return top["explanation"], top.get("amount")
 
@@ -71,7 +84,8 @@ def _brief(c: dict, requested: set[str] | None = None) -> dict:
                               "independent_signals")} | {"reasons": c["tier0"]["reasons"], "model_tier": c["model"]["tier"],
                                                          "documents": len(c["documents"]), "findings": len(c["findings"]),
                                                          "pattern": pattern, "at_stake": at_stake,
-                                                         "units": _units(c, requested or set()), "checks": checks}
+                                                         "units": _units(c, requested or set()), "checks": checks,
+                                                         "team_engine": c.get("team_engine"), "ruleset": c.get("ruleset")}
 
 
 @router.get("/cases/{dataset}")
@@ -85,6 +99,13 @@ def list_cases(dataset: str, db: Database = Depends(db_dep)) -> list[dict]:
     cases = [json.loads(r[0]) for r in rows]
     cases.sort(key=lambda c: ({"knowing": 0, "unclear": 1, "innocent": 2}[c["verdict"]], -c["confidence"]))
     req = _requested(db, name)
+    try:
+        with db.connect() as con:
+            titles = dict(con.execute(f"SELECT person_id, title FROM {name}._staff").fetchall())
+    except Exception:
+        titles = {}
+    for c in cases:
+        c["title"] = c.get("title") or titles.get(c["person_id"], "")
     return [_brief(c, req) for c in cases]
 
 
@@ -99,8 +120,11 @@ def get_case(dataset: str, person_id: str, db: Database = Depends(db_dep)) -> di
     case = json.loads(row[0])
     case["tokens"] = token_totals(db, name, person_id, _case_ids(case))
     case["units"] = _units(case, _requested(db, name))
-    with db.connect() as con:
-        r = con.execute(f"SELECT employee_no, department FROM {name}._staff WHERE person_id = ?", [person_id]).fetchone()
+    try:                       # the staff view is rebuilt by Screen: a case stays readable while it is missing
+        with db.connect() as con:
+            r = con.execute(f"SELECT employee_no, department FROM {name}._staff WHERE person_id = ?", [person_id]).fetchone()
+    except Exception:
+        r = None
     case["employee_no"], case["department"] = (r[0], r[1]) if r else (None, None)
     return case
 
@@ -181,6 +205,11 @@ def efficiency(dataset: str, settings: Settings = Depends(settings_dep), db: Dat
     with db.connect() as con:
         n_docs = con.execute(f"SELECT count(*) FROM {APP_SCHEMA}.documents WHERE dataset = ?", [name]).fetchone()[0]
         n_ids = con.execute(f"SELECT count(*) FROM {APP_SCHEMA}.pbc_requested WHERE dataset = ?", [name]).fetchone()[0]
+        n_down = con.execute(f"SELECT count(*) FROM {APP_SCHEMA}.documents WHERE dataset = ? AND local_path IS NOT NULL", [name]).fetchone()[0]
+        try:
+            n_read = con.execute(f"SELECT count(*) FROM {APP_SCHEMA}.doc_facts WHERE dataset = ? AND status = 'ok'", [name]).fetchone()[0]
+        except Exception:
+            n_read = 0
         try:
             per_case = con.execute(f"""SELECT case_id, sum(tokens_in + tokens_out), sum(cost_usd) FROM {APP_SCHEMA}.llm_calls
                                        WHERE dataset = ? AND case_id <> '' GROUP BY 1""", [name]).fetchall()
@@ -205,6 +234,8 @@ def efficiency(dataset: str, settings: Settings = Depends(settings_dep), db: Dat
     return {"dataset": name, "units": units_spent(db, name, token_fingerprint(settings)),
             "budget": settings.pbc.budgets.get(name, settings.pbc.default_budget),
             "budget_scope": settings.pbc.budget_scope.get(name, "team"), "requested_ids": n_ids, "documents": n_docs,
+            "documents_downloaded": n_down, "documents_read": n_read,
+            "units_all_tokens": units_spent(db, name),
             "tokens": tok["tokens_in"] + tok["tokens_out"], "cost_usd": tok["cost_usd"], "llm_calls": tok["calls"],
             "steps": tok["steps"], "models": settings.llm.models,
             "per_case": {r[0]: {"tokens": r[1], "cost_usd": round(r[2] or 0, 5)} for r in per_case},
@@ -232,7 +263,21 @@ def runlog(dataset: str, limit: int = Query(60, ge=1, le=1000), db: Database = D
                              "first": str(g[5]), "last": str(g[6])} for g in groups],
             "recent": [{"ts": str(r[0]), "method": r[1], "endpoint": r[2], "status": r[3], "units": r[4], "ids": r[5],
                         "duration_ms": r[6], "error": (r[7] or "")[:160]} for r in recent],
-            "tokens": token_totals(db, name)}
+            "tokens": token_totals(db, name)} | _unit_split(db, name)
+
+
+def _unit_split(db: Database, name: str) -> dict:
+    try:
+        with db.connect() as con:
+            rows = con.execute(f"""SELECT coalesce(token_fp, ''), coalesce(sum(units), 0), count(*) FROM {APP_SCHEMA}.api_calls
+                                   WHERE dataset = ? AND endpoint LIKE '%/pbc' AND status = 200 GROUP BY 1 ORDER BY 2 DESC""",
+                               [name]).fetchall()
+            failed = con.execute(f"""SELECT count(*) FROM {APP_SCHEMA}.api_calls WHERE dataset = ? AND endpoint LIKE '%/documents/%'
+                                     AND (status IS NULL OR status = 0 OR status >= 400)""", [name]).fetchone()[0]
+    except Exception:
+        rows, failed = [], 0
+    return {"units_by_token": [{"token": r[0][:8] or "unknown", "units": int(r[1]), "calls": r[2]} for r in rows],
+            "failed_downloads": failed}
 
 
 @router.post("/triage/{dataset}/run")

@@ -46,6 +46,8 @@ def _ddl(db: Database) -> None:
 
 
 def _docs(db: Database, dataset: str) -> list[dict]:
+    from papertrail.llm.extract import _ddl as _facts_ddl
+    _facts_ddl(db)                   # a fresh database has no documents read yet: no table, nothing to check
     with db.connect() as con:
         rows = con.execute(f"""SELECT d.document_id, d.filename, d.local_path, f.sha256, f.facts_json
                                FROM {APP_SCHEMA}.documents d JOIN {APP_SCHEMA}.doc_facts f

@@ -45,6 +45,13 @@ class Reviewer(BaseModel):
     by: str = Field(min_length=2, max_length=80)
 
 
+class DraftEdit(BaseModel):
+    by: str = Field(min_length=2, max_length=80)
+    reasoning: str | None = Field(None, max_length=4000)
+    transaction_ids: list[str] | None = Field(None, max_length=100)
+    document_ids: list[str] | None = Field(None, max_length=20)
+
+
 @router.post("/accuse/{dataset}/drafts")
 def draft_all(dataset: str, min_confidence: float | None = None, use_model: bool = True,
               settings: Settings = Depends(settings_dep), db: Database = Depends(db_dep)) -> list[dict]:
@@ -91,6 +98,21 @@ def approve(draft_id: str, body: Approval, origin: str | None = Header(None),
                                       typed_name=body.typed_name, approved_by=by,
                                       via_ui=_via_ui(settings, origin, x_papertrail_ui))
     except (acc.AccuseError, PbcError) as e:
+        raise _err(e) from e
+
+
+@router.post("/accuse/drafts/{draft_id}/edit")
+def edit(draft_id: str, body: DraftEdit, origin: str | None = Header(None), x_papertrail_ui: str | None = Header(None),
+         settings: Settings = Depends(settings_dep), db: Database = Depends(db_dep),
+         user: str = Depends(require_reviewer)) -> dict:
+    """The auditor edits an open draft: rewrite the reasoning, remove entries or documents. Sends nothing."""
+    try:
+        if acc.get_draft(db, draft_id)["dataset"] == "final" and not _via_ui(settings, origin, x_papertrail_ui):
+            raise acc.AccuseError("final drafts can only be edited in the dashboard")
+        by = body.by if user == "unauthenticated" else user
+        return acc.edit_draft(db, draft_id, by=by, reasoning=body.reasoning,
+                              transaction_ids=body.transaction_ids, document_ids=body.document_ids)
+    except acc.AccuseError as e:
         raise _err(e) from e
 
 

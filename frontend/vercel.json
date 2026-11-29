@@ -1,0 +1,103 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "vite",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "rewrites": [
+    {
+      "source": "/admin/:path*",
+      "destination": "https://papertrail.job-tracker.in/admin/:path*"
+    },
+    {
+      "source": "/screening/:path*",
+      "destination": "https://papertrail.job-tracker.in/screening/:path*"
+    },
+    {
+      "source": "/suspects/:path*",
+      "destination": "https://papertrail.job-tracker.in/suspects/:path*"
+    },
+    {
+      "source": "/graph/:path*",
+      "destination": "https://papertrail.job-tracker.in/graph/:path*"
+    },
+    {
+      "source": "/docs/:path*",
+      "destination": "https://papertrail.job-tracker.in/docs/:path*"
+    },
+    {
+      "source": "/tokens/:path*",
+      "destination": "https://papertrail.job-tracker.in/tokens/:path*"
+    },
+    {
+      "source": "/accuse/:path*",
+      "destination": "https://papertrail.job-tracker.in/accuse/:path*"
+    },
+    {
+      "source": "/llm/:path*",
+      "destination": "https://papertrail.job-tracker.in/llm/:path*"
+    },
+    {
+      "source": "/ledger/:path*",
+      "destination": "https://papertrail.job-tracker.in/ledger/:path*"
+    },
+    {
+      "source": "/efficiency/:path*",
+      "destination": "https://papertrail.job-tracker.in/efficiency/:path*"
+    },
+    {
+      "source": "/cases/:path*",
+      "destination": "https://papertrail.job-tracker.in/cases/:path*"
+    },
+    {
+      "source": "/pipeline/:path*",
+      "destination": "https://papertrail.job-tracker.in/pipeline/:path*"
+    },
+    {
+      "source": "/runlog/:path*",
+      "destination": "https://papertrail.job-tracker.in/runlog/:path*"
+    },
+    {
+      "source": "/triage/:path*",
+      "destination": "https://papertrail.job-tracker.in/triage/:path*"
+    },
+    {
+      "source": "/extract/:path*",
+      "destination": "https://papertrail.job-tracker.in/extract/:path*"
+    },
+    {
+      "source": "/clickhouse/:path*",
+      "destination": "https://papertrail.job-tracker.in/clickhouse/:path*"
+    },
+    {
+      "source": "/metrics/:path*",
+      "destination": "https://papertrail.job-tracker.in/metrics/:path*"
+    },
+    {
+      "source": "/auth/:path*",
+      "destination": "https://papertrail.job-tracker.in/auth/:path*"
+    },
+    {
+      "source": "/health",
+      "destination": "https://papertrail.job-tracker.in/health"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        }
+      ]
+    }
+  ]
+}

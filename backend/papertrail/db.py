@@ -8,6 +8,7 @@ never hold a connection across requests (a notebook can open the file while the 
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -110,7 +111,15 @@ class Database:
         connections to the same file, so the backend always uses read-write; external tools (notebooks)
         may open the file read-only while the backend is idle."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        con = duckdb.connect(str(self.path))
+        # another process (backend vs. a batch script) may hold the file for a moment: wait instead of failing
+        for attempt in range(120):
+            try:
+                con = duckdb.connect(str(self.path))
+                break
+            except duckdb.IOException as e:
+                if "lock" not in str(e).lower() or attempt == 119:
+                    raise
+                time.sleep(0.25)
         try:
             for ddl in _APP_DDL:  # idempotent and cheap; also recreates tables after a reset
                 con.execute(ddl)

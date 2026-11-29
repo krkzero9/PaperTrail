@@ -1,0 +1,1187 @@
+{
+  "_about": "Every label, column, phrase and format rules.py reads. Keys are the internal field names; values are the wordings a client may use (case-insensitive). To adapt to a new client: add the client's wording to the list. Never change rule logic for wording.",
+  "labels": {
+    "Employee": [
+      "employee",
+      "employee name",
+      "staff member",
+      "name"
+    ],
+    "Employee number": [
+      "employee number",
+      "employee no",
+      "employee no.",
+      "personnel number",
+      "staff number"
+    ],
+    "Person ID": [
+      "person id",
+      "staff id",
+      "employee id",
+      "personnel id"
+    ],
+    "Title": [
+      "title",
+      "job title",
+      "position",
+      "role title"
+    ],
+    "Home address": [
+      "home address",
+      "residential address",
+      "private address",
+      "address of residence"
+    ],
+    "Payroll account": [
+      "payroll account",
+      "salary account",
+      "pay account",
+      "salary bank account"
+    ],
+    "Expense reimbursement account": [
+      "expense reimbursement account",
+      "reimbursement account",
+      "expense account"
+    ],
+    "Hire date": [
+      "hire date",
+      "start date",
+      "date of hire",
+      "joined on",
+      "employment start"
+    ],
+    "Leave date": [
+      "leave date",
+      "end date",
+      "termination date",
+      "left on",
+      "employment end"
+    ],
+    "Account": [
+      "account",
+      "account number",
+      "bank account",
+      "iban"
+    ],
+    "Account holder": [
+      "account holder",
+      "holder name",
+      "name of account holder",
+      "beneficiary name on account"
+    ],
+    "Holder address": [
+      "holder address",
+      "address of holder",
+      "account holder address"
+    ],
+    "Payee name as keyed": [
+      "payee name as keyed",
+      "keyed payee name",
+      "payee name",
+      "payee as entered"
+    ],
+    "Address as keyed": [
+      "address as keyed",
+      "keyed address",
+      "payee address",
+      "address as entered"
+    ],
+    "Set up from": [
+      "set up from",
+      "source of setup",
+      "created from",
+      "setup source"
+    ],
+    "First payment": [
+      "first payment",
+      "first paid entry",
+      "first paid in"
+    ],
+    "Account entered on that payment by": [
+      "account entered on that payment by",
+      "bank details entered by",
+      "account keyed by",
+      "entered by"
+    ],
+    "Name": [
+      "name",
+      "employee",
+      "full name"
+    ],
+    "Supplier": [
+      "supplier",
+      "vendor",
+      "supplier name",
+      "vendor name"
+    ],
+    "Records": [
+      "records",
+      "related records",
+      "objects"
+    ],
+    "Supplier onboarded by": [
+      "supplier onboarded by",
+      "vendor created by",
+      "supplier created by",
+      "onboarded by"
+    ],
+    "Entity": [
+      "entity",
+      "company name",
+      "registered name",
+      "name of entity"
+    ],
+    "Registered address": [
+      "registered address",
+      "registered office",
+      "official address"
+    ],
+    "Requested by": [
+      "requested by",
+      "ordered by",
+      "requisitioned by",
+      "requester"
+    ],
+    "Approved by": [
+      "approved by",
+      "authorised by",
+      "authorized by",
+      "approver"
+    ],
+    "Prepared by": [
+      "prepared by",
+      "created by",
+      "entered by",
+      "preparer"
+    ],
+    "Purpose": [
+      "purpose",
+      "description",
+      "narrative",
+      "payment purpose"
+    ],
+    "Duplicate check result": [
+      "duplicate check result",
+      "duplicate check",
+      "duplicate status"
+    ],
+    "Duplicate check overridden by": [
+      "duplicate check overridden by",
+      "duplicate override by",
+      "overridden by"
+    ],
+    "Beneficiary account keyed manually by": [
+      "beneficiary account keyed manually by",
+      "beneficiary keyed by",
+      "account keyed manually by"
+    ],
+    "Claimant": [
+      "claimant",
+      "claimed by",
+      "employee claiming"
+    ],
+    "Reimbursed to account": [
+      "reimbursed to account",
+      "paid to account",
+      "reimbursement account"
+    ],
+    "Paid to account": [
+      "paid to account",
+      "credited to",
+      "credited account",
+      "net pay account",
+      "salary paid to"
+    ],
+    "Emergency contacts and household": [
+      "emergency contacts and household",
+      "household members and contacts",
+      "household",
+      "emergency contacts",
+      "next of kin"
+    ],
+    "HR actions": [
+      "hr actions",
+      "personnel actions",
+      "hr history",
+      "employment actions"
+    ],
+    "Stores log entry": [
+      "stores log entry",
+      "warehouse log line",
+      "stores log",
+      "warehouse log",
+      "goods-in log"
+    ],
+    "Total": [
+      "total",
+      "total due",
+      "amount due",
+      "grand total"
+    ]
+  },
+  "columns": {
+    "Changed on": [
+      "changed on",
+      "date",
+      "effective date",
+      "changed at"
+    ],
+    "Old account": [
+      "old account",
+      "previous account",
+      "former account",
+      "from account"
+    ],
+    "New account": [
+      "new account",
+      "current account",
+      "to account"
+    ],
+    "Request": [
+      "request",
+      "ticket",
+      "reference",
+      "request id"
+    ],
+    "Effective on": [
+      "effective on",
+      "valid from",
+      "effective from",
+      "date"
+    ],
+    "New remittance account": [
+      "new remittance account",
+      "new bank account",
+      "new account",
+      "remittance account"
+    ],
+    "Reason given": [
+      "reason given",
+      "stated reason",
+      "reason"
+    ],
+    "Changed at": [
+      "changed at",
+      "timestamp",
+      "date and time",
+      "changed on"
+    ],
+    "Changed by": [
+      "changed by",
+      "user",
+      "changed by user",
+      "actor"
+    ],
+    "Record": [
+      "record",
+      "object",
+      "record id"
+    ],
+    "Record type": [
+      "record type",
+      "object type",
+      "type"
+    ],
+    "Field": [
+      "field",
+      "attribute",
+      "property"
+    ],
+    "Old value": [
+      "old value",
+      "before",
+      "previous value"
+    ],
+    "New value": [
+      "new value",
+      "after",
+      "current value"
+    ],
+    "Supplier ID": [
+      "supplier id",
+      "vendor id",
+      "supplier number"
+    ],
+    "Name": [
+      "name",
+      "supplier name",
+      "vendor name",
+      "full name"
+    ],
+    "Remittance account": [
+      "remittance account",
+      "bank account",
+      "payment account"
+    ],
+    "Date": [
+      "date",
+      "value date",
+      "booking date"
+    ],
+    "Journal entry": [
+      "journal entry",
+      "entry",
+      "journal no",
+      "entry number"
+    ],
+    "Description": [
+      "description",
+      "text",
+      "narrative"
+    ],
+    "Counterparty": [
+      "counterparty",
+      "beneficiary",
+      "payee"
+    ],
+    "Paid out": [
+      "paid out",
+      "debit",
+      "withdrawal",
+      "outflow"
+    ],
+    "Paid in": [
+      "paid in",
+      "credit",
+      "deposit",
+      "inflow"
+    ],
+    "Account": [
+      "account",
+      "beneficiary account",
+      "counterparty account"
+    ],
+    "Line": [
+      "line",
+      "#",
+      "line no",
+      "no"
+    ],
+    "Merchant": [
+      "merchant",
+      "vendor",
+      "supplier",
+      "payee"
+    ],
+    "Claimed": [
+      "claimed",
+      "amount claimed",
+      "amount"
+    ]
+  },
+  "record_columns": {
+    "Person ID": [
+      "person id",
+      "staff id",
+      "employee id",
+      "personnel id"
+    ],
+    "Employee no": [
+      "employee no",
+      "employee number",
+      "personnel number",
+      "staff number"
+    ],
+    "Name": [
+      "name",
+      "full name",
+      "employee name",
+      "supplier name",
+      "vendor name"
+    ],
+    "Title": [
+      "title",
+      "job title",
+      "position"
+    ],
+    "Role": [
+      "role",
+      "role code"
+    ],
+    "Right": [
+      "right",
+      "permission",
+      "access right"
+    ],
+    "Employee": [
+      "employee",
+      "staff member",
+      "person"
+    ],
+    "Supplier ID": [
+      "supplier id",
+      "vendor id"
+    ],
+    "Supplier": [
+      "supplier",
+      "vendor"
+    ],
+    "Nature": [
+      "nature",
+      "nature of interest",
+      "interest",
+      "description"
+    ],
+    "Filed on": [
+      "filed on",
+      "declared on",
+      "date"
+    ],
+    "To": [
+      "to",
+      "delegate",
+      "delegated to"
+    ],
+    "Valid from": [
+      "valid from",
+      "from date",
+      "start date"
+    ],
+    "Valid to": [
+      "valid to",
+      "to date",
+      "end date"
+    ]
+  },
+  "values": {
+    "people": [
+      "people",
+      "employees",
+      "staff",
+      "personnel",
+      "employee"
+    ],
+    "vendors": [
+      "vendors",
+      "suppliers",
+      "supplier",
+      "vendor"
+    ],
+    "suppliers": [
+      "suppliers",
+      "supplier"
+    ],
+    "manual_journals": [
+      "manual_journals",
+      "manual journals",
+      "journals",
+      "journal"
+    ],
+    "record": [
+      "record",
+      "employee record",
+      "object"
+    ],
+    "created": [
+      "created",
+      "added",
+      "inserted",
+      "new"
+    ],
+    "approval": [
+      "approval",
+      "approval status",
+      "approval state"
+    ],
+    "bank_notice": [
+      "bank_notice",
+      "bank notice",
+      "bank details",
+      "remittance account"
+    ],
+    "overridden": [
+      "overridden",
+      "override",
+      "overruled",
+      "bypassed"
+    ],
+    "hire": [
+      "hire",
+      "new hire",
+      "hiring",
+      "onboarding"
+    ],
+    "rehire": [
+      "rehire",
+      "re-hire",
+      "re-employment"
+    ],
+    "accrued_leave_payout": [
+      "accrued_leave_payout",
+      "leave payout",
+      "accrued leave payout"
+    ],
+    "resignation_withdrawn": [
+      "resignation_withdrawn",
+      "resignation withdrawn"
+    ],
+    "goods": [
+      "goods",
+      "materials",
+      "products",
+      "category: goods",
+      "category: materials",
+      "category: products"
+    ],
+    "services": [
+      "services",
+      "service"
+    ]
+  },
+  "phrases": {
+    "approved as": [
+      "approved as",
+      "approval logged for",
+      "approval recorded for",
+      "approved on behalf of",
+      "approved in the name of"
+    ],
+    "factoring": [
+      "factor",
+      "factoring",
+      "assignment",
+      "assigned to",
+      "receivables assigned"
+    ],
+    "override_explained": [
+      "stage",
+      "instal",
+      "partial",
+      "split billing",
+      "each stage",
+      "second delivery"
+    ]
+  },
+  "formats": {
+    "person_id": "[A-Za-z]{1,3}-?\\d{3,8}",
+    "account": "(?:ACCT|ACC|IBAN|ACCOUNT)[- ]?[A-Z0-9]{6,34}",
+    "currency": "USD|EUR|GBP|CHF|[$€£]",
+    "date": "\\d{4}-\\d\\d-\\d\\d|\\d{1,2}/\\d{1,2}/\\d{4}|\\d{1,2} [A-Z][a-z]+ \\d{4}|[A-Z][a-z]+ \\d{1,2}, \\d{4}",
+    "none": [
+      "None recorded",
+      "none",
+      "n/a",
+      "-",
+      "not recorded",
+      "nil",
+      "name as keyed on the payment"
+    ],
+    "person_name": "[A-Z][a-z]+(?: [A-Z]\\.)? [A-Z][A-Za-z'-]+",
+    "address": "\\d{1,5} [A-Z][A-Za-z]+(?: [A-Z][A-Za-z]+)* (?:Road|Lane|Avenue|Street|Plaza|Way|Drive|Court|Square|Place|Boulevard|Close|Crescent|Terrace|Rd|Ln|Ave|St|Str\\.?|Strasse|Straße|Weg|Platz|Allee)(?:;? ?,? ?[A-Z][a-z]+(?: [A-Z][a-z]+)*)?"
+  },
+  "doc_kinds": {
+    "personnel_file": {
+      "prefixes": [
+        "personnel_file",
+        "employee_file",
+        "hr_file"
+      ],
+      "titles": [
+        "personnel file",
+        "employee file"
+      ]
+    },
+    "payslip": {
+      "prefixes": [
+        "payslip",
+        "pay_slip",
+        "salary_slip"
+      ],
+      "titles": [
+        "payslip",
+        "pay slip",
+        "salary statement"
+      ]
+    },
+    "account_holder": {
+      "prefixes": [
+        "account_holder",
+        "bank_details"
+      ],
+      "titles": [
+        "bank details on file",
+        "account holder record"
+      ]
+    },
+    "payee_setup": {
+      "prefixes": [
+        "payee_setup",
+        "payee_record"
+      ],
+      "titles": [
+        "payee setup record",
+        "payee master record"
+      ]
+    },
+    "bank_change_history": {
+      "prefixes": [
+        "bank_change_history",
+        "payroll_bank_changes"
+      ],
+      "titles": [
+        "payroll bank detail change history"
+      ]
+    },
+    "vendor_change_history": {
+      "prefixes": [
+        "vendor_change_history",
+        "supplier_bank_changes"
+      ],
+      "titles": [
+        "supplier bank detail change notices"
+      ]
+    },
+    "vendor_master": {
+      "prefixes": [
+        "vendor_master",
+        "supplier_master"
+      ],
+      "titles": [
+        "supplier master data",
+        "vendor master data"
+      ]
+    },
+    "registry_extract": {
+      "prefixes": [
+        "registry_extract",
+        "company_register"
+      ],
+      "titles": [
+        "company registry extract",
+        "register extract"
+      ]
+    },
+    "entry_change_history": {
+      "prefixes": [
+        "entry_change_history",
+        "change_log"
+      ],
+      "titles": [
+        "change history about a ledger entry"
+      ]
+    },
+    "bank_statement": {
+      "prefixes": [
+        "bank_statement",
+        "account_statement"
+      ],
+      "titles": [
+        "account statement extract",
+        "bank statement"
+      ]
+    },
+    "purchase_order": {
+      "prefixes": [
+        "purchase_order"
+      ],
+      "titles": [
+        "purchase order"
+      ]
+    },
+    "goods_receipt": {
+      "prefixes": [
+        "goods_receipt",
+        "delivery_receipt"
+      ],
+      "titles": [
+        "goods receipt",
+        "stores log extract"
+      ]
+    },
+    "approval_record": {
+      "prefixes": [
+        "approval_record"
+      ],
+      "titles": [
+        "approval record"
+      ]
+    },
+    "journal_voucher": {
+      "prefixes": [
+        "journal_voucher"
+      ],
+      "titles": [
+        "journal voucher"
+      ]
+    },
+    "ap_voucher": {
+      "prefixes": [
+        "ap_voucher"
+      ],
+      "titles": [
+        "accounts payable voucher"
+      ]
+    },
+    "payment_instruction": {
+      "prefixes": [
+        "payment_instruction"
+      ],
+      "titles": [
+        "payment run instruction",
+        "payment instruction"
+      ]
+    },
+    "entry_correspondence": {
+      "prefixes": [
+        "entry_correspondence",
+        "correspondence"
+      ],
+      "titles": [
+        "correspondence about a ledger entry"
+      ]
+    },
+    "claim_form": {
+      "prefixes": [
+        "claim_form",
+        "expense_claim"
+      ],
+      "titles": [
+        "expense claim form"
+      ]
+    },
+    "expense_receipt": {
+      "prefixes": [
+        "expense_receipt",
+        "receipt"
+      ],
+      "titles": [
+        "receipt"
+      ]
+    }
+  },
+  "required_fields": {
+    "personnel_file": [
+      "Employee",
+      "Person ID",
+      "Home address",
+      "Payroll account"
+    ],
+    "payslip": [
+      "Paid to account"
+    ],
+    "account_holder": [
+      "Account",
+      "Account holder",
+      "Holder address"
+    ],
+    "payee_setup": [
+      "Account",
+      "Payee name as keyed",
+      "Address as keyed"
+    ],
+    "journal_voucher": [
+      "Prepared by",
+      "Approved by"
+    ],
+    "claim_form": [
+      "Claimant",
+      "Reimbursed to account"
+    ],
+    "purchase_order": [
+      "Requested by"
+    ],
+    "registry_extract": [
+      "Registered address"
+    ]
+  },
+  "ledger_columns": {
+    "entry": [
+      "entry number",
+      "journal no",
+      "journal id",
+      "entry id",
+      "je number"
+    ],
+    "date": [
+      "posting date",
+      "date",
+      "posted on",
+      "booking date"
+    ],
+    "memo": [
+      "memo",
+      "description",
+      "text",
+      "narrative"
+    ],
+    "preparer": [
+      "preparer",
+      "created by",
+      "entered by",
+      "posted by"
+    ],
+    "preparer_id": [
+      "preparer id",
+      "created by id",
+      "user id"
+    ],
+    "approver_id": [
+      "approver id",
+      "approved by id"
+    ]
+  },
+  "free_screens": {
+    "ledger_columns": {
+      "entry": [
+        "entry number",
+        "journal no",
+        "journal id",
+        "entry id",
+        "document id",
+        "je number"
+      ],
+      "date": [
+        "posting date",
+        "date",
+        "posted on",
+        "booking date"
+      ],
+      "memo": [
+        "memo",
+        "description",
+        "text",
+        "narrative"
+      ],
+      "account": [
+        "account",
+        "gl account",
+        "ledger account"
+      ],
+      "debit": [
+        "debit",
+        "dr",
+        "debit amount"
+      ],
+      "credit": [
+        "credit",
+        "cr",
+        "credit amount"
+      ],
+      "preparer": [
+        "preparer",
+        "created by",
+        "entered by",
+        "posted by"
+      ],
+      "approver": [
+        "approver",
+        "approved by"
+      ],
+      "preparer_id": [
+        "preparer id",
+        "created by id",
+        "user id"
+      ],
+      "approver_id": [
+        "approver id",
+        "approved by id"
+      ],
+      "doc": [
+        "document number",
+        "reference",
+        "doc no",
+        "invoice number"
+      ]
+    },
+    "record_columns": {
+      "pid": [
+        "person id",
+        "staff id",
+        "employee id"
+      ],
+      "empno": [
+        "employee no",
+        "employee number",
+        "personnel no"
+      ],
+      "name": [
+        "name",
+        "full name",
+        "employee name"
+      ],
+      "title": [
+        "title",
+        "job title",
+        "position"
+      ],
+      "role": [
+        "role"
+      ],
+      "limit": [
+        "approval limit",
+        "limit"
+      ],
+      "right": [
+        "right",
+        "permission"
+      ],
+      "supplier": [
+        "name",
+        "full name",
+        "supplier name",
+        "vendor name"
+      ],
+      "category": [
+        "category",
+        "type"
+      ]
+    },
+    "account_keywords": {
+      "payable": "payable|creditor",
+      "wages": "wage|salar",
+      "cash": "\\bcash\\b|bank"
+    },
+    "payables_exclude": "withhold|tax|vat|accrued|interest|dividend",
+    "second_approval_pattern": "(?i)second approval (?:from|above|over)\\s*(?:[A-Z]{3}|[$€£])?\\s*([\\d,]+(?:\\.\\d+)?)",
+    "unlimited_words": [
+      "Unlimited",
+      "unlimited",
+      "no limit"
+    ]
+  },
+  "free_screens_ext": {
+    "_about": "Wording for analysis/free_screens_ext.py (added rules F1c, F4c, F6, F7). Add a client's wording here; never change rule logic for wording.",
+    "leaver_pay_pattern": "(?i)final pay|severance|termination pay|leaver pay|payment in lieu",
+    "revenue_account": "revenue|sales(?! tax)",
+    "revenue_exclude": "tax|payable|return|discount",
+    "receivable_account": "receivable|debtor",
+    "cost_of_sales_account": "cost of goods|cost of sales|cogs",
+    "credit_note_pattern": "(?i)credit note|credit memo",
+    "reissue_ref_pattern": "^(?:[A-Z]{1,2}-)|(?:[-/]\\d{1,2})$|(?<=\\d)[A-Z]$",
+    "reversal_pattern": "(?i)\\bvoid|correction|reversal|keying error|duplicate entry|reversed",
+    "stock_count_pattern": "(?i)stock count adjustment|count adjustment|physical count",
+    "inventory_account": "inventory(?! adj)",
+    "fixed_asset_account": "fixed asset|property and equipment|plant and equipment"
+  },
+  "rules_ext": {
+    "_about": "Wording for scripts/rules_ext.py (document rules SA1, SA2 added to RULES.md section 6.6). Add a client's wording here.",
+    "incentive_doc_kinds": [
+      "incentive_statement",
+      "incentive statement",
+      "commission statement"
+    ],
+    "sales_order_kinds": [
+      "sales_order",
+      "sales order"
+    ],
+    "contract_kinds": [
+      "contract_file",
+      "contract file"
+    ],
+    "col_period": [
+      "period",
+      "quarter"
+    ],
+    "col_target": [
+      "target",
+      "quota"
+    ],
+    "col_booked": [
+      "booked",
+      "booked revenue",
+      "sales booked"
+    ],
+    "col_payout": [
+      "payout",
+      "bonus paid",
+      "commission paid"
+    ],
+    "col_paid_in": [
+      "paid in",
+      "paid on",
+      "payment journal"
+    ],
+    "col_credited_after": [
+      "credited after the period",
+      "credited after period",
+      "credits after period"
+    ],
+    "col_billed_unshipped": [
+      "billed before shipment, shipped after the period",
+      "billed not shipped",
+      "shipped after the period"
+    ],
+    "label_rep": [
+      "sales representative",
+      "account rep",
+      "sales rep"
+    ],
+    "label_release_override": [
+      "billing release overridden by",
+      "billing hold released by",
+      "release overridden by"
+    ],
+    "advance_billing_words": [
+      "advance_billing",
+      "advance billing",
+      "bill in advance"
+    ],
+    "none_words": [
+      "none recorded",
+      "-",
+      "",
+      "n/a"
+    ],
+    "registry_kinds": [
+      "registry_extract",
+      "registry extract",
+      "company register"
+    ],
+    "registry_people_headings": [
+      "members",
+      "shareholders",
+      "owners",
+      "managers and officers",
+      "directors and officers",
+      "officers"
+    ],
+    "journal_voucher_kinds": [
+      "journal_voucher",
+      "journal voucher"
+    ],
+    "payee_setup_kinds": [
+      "payee_setup",
+      "payee setup"
+    ],
+    "payment_instruction_kinds": [
+      "payment_instruction",
+      "payment instruction",
+      "payment run instruction"
+    ],
+    "vendor_master_kinds": [
+      "vendor_master",
+      "vendor master",
+      "supplier master"
+    ],
+    "purchase_order_kinds": [
+      "purchase_order",
+      "purchase order"
+    ],
+    "label_prepared_by": [
+      "prepared by"
+    ],
+    "label_entered_by": [
+      "account entered on that payment by",
+      "entered by"
+    ],
+    "label_beneficiary_account": [
+      "beneficiary account"
+    ],
+    "label_keyed_by": [
+      "beneficiary account keyed manually by",
+      "keyed manually by"
+    ],
+    "label_requested_by": [
+      "requested by",
+      "ordered by",
+      "requisitioned by"
+    ],
+    "col_remittance_account": [
+      "remittance account",
+      "bank account",
+      "payment account"
+    ],
+    "label_payee_name": [
+      "payee name as keyed",
+      "keyed payee name",
+      "payee name"
+    ],
+    "label_payee_address": [
+      "address as keyed",
+      "keyed address",
+      "payee address"
+    ],
+    "label_home_address": [
+      "home address",
+      "residential address",
+      "private address"
+    ],
+    "label_employee_name": [
+      "employee",
+      "employee name",
+      "name"
+    ],
+    "stock_count_sheet_kinds": [
+      "stock_count_sheet",
+      "stock count sheet",
+      "count sheet"
+    ],
+    "change_history_kinds": [
+      "entry_change_history",
+      "change history"
+    ],
+    "correspondence_kinds": [
+      "entry_correspondence",
+      "correspondence"
+    ],
+    "bonus_plan_kinds": [
+      "bonus_plan_statement",
+      "bonus plan statement",
+      "incentive plan statement"
+    ],
+    "count_field_pattern": "stock_counts,counted_quantity,(\\S+): (\\d+),\\S+: (\\d+)",
+    "count_explained_words": [
+      "issued and costed per piece",
+      "unit of measure",
+      "corrects the book quantity",
+      "confirmation attached",
+      "written confirmation"
+    ],
+    "site_plan_result_cols": [
+      "site's net stock count variance for the period",
+      "site stock result",
+      "net stock count variance"
+    ],
+    "profit_plan_result_cols": [
+      "result for the period (before depreciation and interest)",
+      "result for the period",
+      "profit result"
+    ],
+    "capitalisation_purpose": "to property and equipment",
+    "capitalised_services_pattern": "(?i)contractor|professional|maintenance|freight|software|office",
+    "capital_request_words": [
+      "capital request",
+      "asset number",
+      "assets fa-"
+    ],
+    "override_route_words": [
+      "override"
+    ],
+    "label_approved_by": [
+      "approved by"
+    ],
+    "label_approval_recorded_by": [
+      "approval recorded by"
+    ],
+    "label_approval_route": [
+      "approval route"
+    ],
+    "label_purpose": [
+      "purpose"
+    ],
+    "label_reason": [
+      "reason"
+    ],
+    "label_journal_entry": [
+      "journal entry"
+    ],
+    "claim_form_kinds": [
+      "claim_form",
+      "claim form",
+      "expense claim form"
+    ],
+    "receipt_kinds": [
+      "expense_receipt",
+      "receipt"
+    ],
+    "label_receipt_no": [
+      "receipt no.",
+      "receipt no",
+      "receipt number"
+    ],
+    "label_claimant": [
+      "claimant",
+      "employee"
+    ]
+  }
+}

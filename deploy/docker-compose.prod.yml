@@ -1,0 +1,40 @@
+# Production on the shared droplet (139.59.51.26). No public ports: the existing job-tracker nginx terminates HTTPS for
+# papertrail.job-tracker.in and forwards to papertrail_api:8000 over job-tracker's Docker network (same as vibeguard).
+# Run from /opt/papertrail:
+#   docker compose --env-file .env -f deploy/docker-compose.prod.yml up -d --build
+services:
+  api:
+    build: ../backend
+    container_name: papertrail_api
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      PAPERTRAIL_CONFIG_OVERLAY: /app/deploy/config.prod.yaml
+    volumes:
+      - ../data:/app/data
+      - ./config.prod.yaml:/app/deploy/config.prod.yaml:ro
+    ports: ["127.0.0.1:8083:8000"]          # for checks from the droplet only
+    mem_limit: 1g
+    networks: [default, job-tracker]
+    depends_on: [clickhouse]
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    container_name: papertrail_clickhouse
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_USER: papertrail
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - ../data/clickhouse-prod:/var/lib/clickhouse
+      - ./clickhouse-memory.xml:/etc/clickhouse-server/config.d/memory.xml:ro
+    mem_limit: 1200m                          # container cap; ClickHouse itself is told 1 GB (clickhouse-memory.xml)
+    ulimits:
+      nofile: {soft: 262144, hard: 262144}
+    networks: [default]
+
+networks:
+  job-tracker:
+    external: true
+    name: job-tracker_app_network

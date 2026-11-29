@@ -378,3 +378,188 @@ def entity_sweep_plan(settings: Settings, db: Database, dataset: str, max_units:
             con.execute(f"INSERT INTO {APP_SCHEMA}.doc_plans VALUES (?, ?, ?, ?, ?, current_timestamp, NULL, NULL)",
                         [plan_id, dataset, ids, len(ids), json.dumps(asdict(plan))])
     return plan
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Scheme sweep: "books made to look better" schemes and payroll ghosts. The ledger names who prepared and approved
+# these entries, but the proof (count sheets, capital requests, personnel files) is only in the documents. All
+# patterns are generic: account and memo wording comes from config (pbc.scheme_sweep), never a company's names.
+# ---------------------------------------------------------------------------------------------------------------
+SCHEME_DEFAULTS = {
+    "inventory_account": r"(?i)\binventor(y|ies)\b",
+    "variance_account": r"(?i)variance|adjust|write.?off|shrink",
+    "count_memo": r"(?i)stock count|inventory count|physical count|stocktake",
+    "asset_account": r"(?i)property|plant|equipment|fixed asset",
+    "service_memo": r"(?i)contractor|professional|maintenance|repair|freight|software|consult|service",
+    "payroll_memo": r"(?i)^payroll\b",
+    "pay_outlier_ratio": 1.3,
+    "max_counts": 20, "max_capex": 10, "max_payroll": 25, "max_wire_payees": 12, "max_dup_suppliers": 10,
+    "wire_min_payments": 5,
+}
+
+
+def scheme_sweep_plan(settings: Settings, db: Database, dataset: str, max_units: int | None = None) -> Plan:
+    """Scheme sweep (DRY RUN): one entry per scheme lead the person and party plans never reach.
+
+    - stock count adjustments that RAISE inventory, largest first (counted stock that may not be there);
+    - services moved into property and equipment, the largest per (preparer, approver, quarter), self-approved first
+      (costs capitalised to reach a profit target);
+    - payroll records paid above `pay_outlier_ratio` x their title's median and first paid after the ledger opens
+      (a record created in-year: ghost-employee lead), one payslip each.
+    Entries already requested are skipped; the unit budget is enforced by the client as always.
+    """
+    require_dataset(dataset)
+    cfg = {**SCHEME_DEFAULTS, **(getattr(settings.pbc, "scheme_sweep", None) or {})}
+    have = requested_ids(db, dataset)
+    spent = units_spent(db, dataset, token_fingerprint(settings))
+    budget = int(settings.pbc.budgets.get(dataset, settings.pbc.default_budget))
+    cap = budget - spent if max_units is None else min(max_units, budget - spent)
+    E, S = f"{dataset}._entries", f"{dataset}._staff"
+    leads: list[tuple[str, str, str, str, float]] = []   # (entry, family, subject, why, value)
+    with db.connect() as con:
+        for e, amt, prep, appr, memo in con.execute(f"""
+            SELECT entry_id, amount, preparer_name, approver_name, memo FROM {E}
+            WHERE regexp_matches(coalesce(memo, ''), ?)
+              AND len(list_filter(coalesce(debit_accounts, []), lambda a: regexp_matches(a, ?) AND NOT regexp_matches(a, ?))) > 0
+            ORDER BY amount DESC LIMIT ?""",
+                [cfg["count_memo"], cfg["inventory_account"], cfg["variance_account"], int(cfg["max_counts"])]).fetchall():
+            leads.append((e, "STOCK_COUNT_GAIN", memo or e, f"count raised inventory by {amt:,.2f} (prepared by {prep}, approved by {appr}): "
+                          "who counted, was it amended, do movements or a third-party confirmation support it?", float(amt or 0)))
+        for e, amt, prep, appr, q in con.execute(f"""
+            SELECT arg_max(entry_id, amount), max(amount), preparer_name, approver_name, strftime(date_trunc('quarter', entry_date), '%Y-Q') ||
+                   CAST(quarter(any_value(entry_date)) AS VARCHAR) q
+            FROM {E}
+            WHERE regexp_matches(coalesce(memo, ''), ?)
+              AND len(list_filter(coalesce(debit_accounts, []), lambda a: regexp_matches(a, ?))) > 0
+              AND len(list_filter(coalesce(credit_accounts, []), lambda a: regexp_matches(a, ?))) = 0
+            GROUP BY preparer_name, approver_name, date_trunc('quarter', entry_date)
+            ORDER BY sum(amount) * (CASE WHEN preparer_name = approver_name THEN 3 ELSE 1 END) DESC LIMIT ?""",
+                [cfg["service_memo"], cfg["asset_account"], cfg["asset_account"], int(cfg["max_capex"])]).fetchall():
+            self_ = " (prepared and approved by the same person)" if prep == appr else ""
+            leads.append((e, "SERVICES_CAPITALISED", f"{prep} / {appr} {q}", f"services moved into fixed assets in {q}{self_}: "
+                          "capital request, asset number, policy, and whose profit bonus it decides?", float(amt or 0)))
+        for e, emp, name, title, pay, med in con.execute(f"""
+            WITH p AS (SELECT employee_no, min(entry_date) first_paid, median(amount) pay, arg_min(entry_id, entry_date) first_entry
+                       FROM {E} WHERE employee_no IS NOT NULL AND regexp_matches(coalesce(memo, ''), ?) GROUP BY 1),
+                 s AS (SELECT p.*, st.name, st.title, median(p.pay) OVER (PARTITION BY st.title) med
+                       FROM p JOIN {S} st ON st.employee_no = p.employee_no)
+            SELECT first_entry, employee_no, name, title, pay, med FROM s
+            WHERE pay > ? * med AND first_paid > (SELECT min(entry_date) FROM {E}) + INTERVAL 31 DAY
+            ORDER BY pay / med DESC LIMIT ?""",
+                [cfg["payroll_memo"], float(cfg["pay_outlier_ratio"]), int(cfg["max_payroll"])]).fetchall():
+            leads.append((e, "PAYROLL_NEW_OUTLIER", name or emp, f"{name} ({title}) first paid in-year at {pay:,.2f}, "
+                          f"{pay / med:.1f}x the title median: who created the record, HR hire action, whose account?", float(pay or 0)))
+        # recurring payees outside the supplier list paid by wire, ALL prepared by one person (normal recurring payees
+        # have several preparers): who keyed the payee, its address vs the registry, the payee's real owners
+        cash = settings.screening.cash_account_pattern
+        for cp, e, n, tot, prep in con.execute(f"""
+            SELECT cp_norm, arg_max(entry_id, amount), count(*), sum(amount), any_value(preparer_name) FROM {E}
+            WHERE invoice_no IS NULL AND cp_norm <> '' AND preparer_id IS NOT NULL
+              AND len(list_filter(coalesce(credit_accounts, []), lambda a: regexp_matches(a, ?))) > 0
+              AND cp_norm NOT IN (SELECT DISTINCT cp_norm FROM {E} WHERE invoice_no IS NOT NULL AND cp_norm <> '')
+              AND cp_norm NOT IN (SELECT name_norm FROM {S})
+            GROUP BY 1 HAVING count(*) >= ? AND count(DISTINCT preparer_id) = 1
+            ORDER BY sum(amount) DESC LIMIT ?""", [cash, int(cfg["wire_min_payments"]), int(cfg["max_wire_payees"])]).fetchall():
+            leads.append((e, "SINGLE_PREPARER_PAYEE", cp, f"{n} payments ({tot:,.2f}) to a non-supplier payee, all prepared by {prep}: "
+                          "payee address as keyed vs registry, who set it up, whose account?", float(tot or 0)))
+        # suppliers with re-keyed duplicate invoices (screening rule) for which no document is held yet: the copy
+        for e, amt, cp, n in con.execute(f"""
+            WITH h AS (SELECT json_extract_string(details_json, '$.copy_entry') e, amount FROM {APP_SCHEMA}.rule_hits
+                       WHERE dataset = ? AND rule_id = 'DUP_INVOICE_REKEYED')
+            SELECT arg_max(h.e, h.amount), max(h.amount), x.cp_norm, count(*) FROM h JOIN {E} x ON x.entry_id = h.e
+            WHERE x.cp_norm NOT IN (SELECT DISTINCT e2.cp_norm FROM {E} e2 JOIN {APP_SCHEMA}.documents d
+                                    ON d.dataset = ? AND list_contains(d.transaction_ids, e2.entry_id) WHERE e2.cp_norm <> '')
+            GROUP BY x.cp_norm ORDER BY sum(h.amount) DESC LIMIT ?""", [dataset, dataset, int(cfg["max_dup_suppliers"])]).fetchall():
+            leads.append((e, "DUP_SUPPLIER_UNREAD", cp, f"{n} re-keyed duplicate invoice(s) from {cp}, no document held: was the "
+                          "copy paid to another account, who filed the bank change?", float(amt or 0)))
+    picks, skipped, seen = [], [], set()
+    for e, fam, subj, why, val in leads:
+        if e in have or e in seen:
+            skipped.append({"person_id": e, "name": subj, "reason": "already requested"})
+            continue
+        if len(picks) >= cap:
+            skipped.append({"person_id": e, "name": subj, "reason": f"over the unit budget ({cap} units available)"})
+            continue
+        seen.add(e)
+        picks.append({"rank": len(picks) + 1, "person_id": f"scheme:{fam}:{e}", "name": subj, "title": fam.lower().replace("_", " "),
+                      "status": "scheme", "score": 0.0, "new_units": 1, "triage": None,
+                      "entries": [{"entry_id": e, "voi": round(val, 2), "shared_with": [], "why": [why], "primary_rule": fam}]})
+    ids = sorted(seen)
+    plan_id = "plan-" + hashlib.sha256(f"{dataset}|scheme|{','.join(ids)}".encode()).hexdigest()[:16]
+    plan = Plan(plan_id, dataset, len(ids), budget, spent, budget - spent - len(ids), picks, skipped, ids,
+                note=f"scheme sweep, dry run: nothing has been requested. Execute with POST /docs/{dataset}/plans/{plan_id}/execute?confirm=true")
+    with db.write() as con:
+        con.execute(f"DELETE FROM {APP_SCHEMA}.doc_plans WHERE plan_id = ? AND executed_at IS NULL", [plan_id])
+        if not con.execute(f"SELECT count(*) FROM {APP_SCHEMA}.doc_plans WHERE plan_id = ?", [plan_id]).fetchone()[0]:
+            con.execute(f"INSERT INTO {APP_SCHEMA}.doc_plans VALUES (?, ?, ?, ?, ?, current_timestamp, NULL, NULL)",
+                        [plan_id, dataset, ids, len(ids), json.dumps(asdict(plan))])
+    return plan
+
+
+def actor_payslip_plan(settings: Settings, db: Database, dataset: str, person_ids: list[str]) -> Plan:
+    """Round 2 (DRY RUN): the first payslip of each named employee, to get their personnel file (home address,
+    household) and payroll bank history. Used for people whose own act is documented (created a record without HR hire,
+    changed someone's payroll account, keyed a payee) but whose link to the money is not shown yet."""
+    require_dataset(dataset)
+    cfg = {**SCHEME_DEFAULTS, **(getattr(settings.pbc, "scheme_sweep", None) or {})}
+    have = requested_ids(db, dataset)
+    spent = units_spent(db, dataset, token_fingerprint(settings))
+    budget = int(settings.pbc.budgets.get(dataset, settings.pbc.default_budget))
+    E, S = f"{dataset}._entries", f"{dataset}._staff"
+    picks, skipped = [], []
+    with db.connect() as con:
+        for pid in person_ids:
+            row = con.execute(f"""SELECT st.name, arg_min(e.entry_id, e.entry_date) FROM {S} st JOIN {E} e ON e.employee_no = st.employee_no
+                                  WHERE st.person_id = ? AND regexp_matches(coalesce(e.memo, ''), ?) GROUP BY 1""",
+                              [pid, cfg["payroll_memo"]]).fetchone()
+            if not row:
+                skipped.append({"person_id": pid, "name": pid, "reason": "no payslip in the ledger"})
+                continue
+            name, entry = row
+            held = con.execute(f"""SELECT count(*) FROM {APP_SCHEMA}.documents d, {S} st WHERE d.dataset = ? AND st.person_id = ?
+                                   AND d.filename ILIKE 'personnel_file-' || st.person_id || '%'""", [dataset, pid]).fetchone()[0]
+            if held or entry in have:
+                skipped.append({"person_id": pid, "name": name, "reason": "personnel file already held"})
+            elif len(picks) >= budget - spent:
+                skipped.append({"person_id": pid, "name": name, "reason": "over the unit budget"})
+            else:
+                picks.append({"rank": len(picks) + 1, "person_id": pid, "name": name, "title": "round 2 (own act documented)",
+                              "status": "round2", "score": 0.0, "new_units": 1, "triage": None,
+                              "entries": [{"entry_id": entry, "voi": 0.0, "shared_with": [], "primary_rule": "ACTOR_PAYSLIP",
+                                           "why": [f"{name}'s personnel file: home address, household, former payroll accounts"]}]})
+    ids = sorted({p["entries"][0]["entry_id"] for p in picks})
+    plan_id = "plan-" + hashlib.sha256(f"{dataset}|actors|{','.join(ids)}".encode()).hexdigest()[:16]
+    plan = Plan(plan_id, dataset, len(ids), budget, spent, budget - spent - len(ids), picks, skipped, ids,
+                note="round 2 actor payslips, dry run: nothing has been requested")
+    with db.write() as con:
+        con.execute(f"DELETE FROM {APP_SCHEMA}.doc_plans WHERE plan_id = ? AND executed_at IS NULL", [plan_id])
+        if not con.execute(f"SELECT count(*) FROM {APP_SCHEMA}.doc_plans WHERE plan_id = ?", [plan_id]).fetchone()[0]:
+            con.execute(f"INSERT INTO {APP_SCHEMA}.doc_plans VALUES (?, ?, ?, ?, ?, current_timestamp, NULL, NULL)",
+                        [plan_id, dataset, ids, len(ids), json.dumps(asdict(plan))])
+    return plan
+
+
+def entries_plan(settings: Settings, db: Database, dataset: str, entries: list[str], label: str,
+                 why: dict[str, str] | None = None) -> Plan:
+    """DRY RUN plan for an exact list of entries chosen elsewhere (e.g. the final rule set's round 1 / round 2).
+    Entries already requested are skipped (never twice); the list is cut at the unit budget. Execute with execute_plan."""
+    require_dataset(dataset)
+    have = requested_ids(db, dataset)
+    spent = units_spent(db, dataset, token_fingerprint(settings))
+    budget = int(settings.pbc.budgets.get(dataset, settings.pbc.default_budget))
+    todo = [e for e in dict.fromkeys(entries) if e not in have]
+    ids = todo[:max(0, budget - spent)]
+    skipped = [{"entry_id": e, "reason": "already requested"} for e in dict.fromkeys(entries) if e in have]
+    skipped += [{"entry_id": e, "reason": "over the unit budget"} for e in todo[len(ids):]]
+    picks = [{"rank": i + 1, "person_id": "", "name": label, "title": label, "status": "rule set", "score": 0.0, "new_units": 1,
+              "triage": None, "entries": [{"entry_id": e, "voi": 0.0, "shared_with": [], "primary_rule": label,
+                                           "why": [(why or {}).get(e, label)]}]} for i, e in enumerate(ids)]
+    plan_id = "plan-" + hashlib.sha256(f"{dataset}|{label}|{','.join(sorted(ids))}".encode()).hexdigest()[:16]
+    plan = Plan(plan_id, dataset, len(ids), budget, spent, budget - spent - len(ids), picks, skipped, sorted(ids),
+                note=f"{label}, dry run: nothing has been requested")
+    with db.write() as con:
+        con.execute(f"DELETE FROM {APP_SCHEMA}.doc_plans WHERE plan_id = ? AND executed_at IS NULL", [plan_id])
+        if not con.execute(f"SELECT count(*) FROM {APP_SCHEMA}.doc_plans WHERE plan_id = ?", [plan_id]).fetchone()[0]:
+            con.execute(f"INSERT INTO {APP_SCHEMA}.doc_plans VALUES (?, ?, ?, ?, ?, current_timestamp, NULL, NULL)",
+                        [plan_id, dataset, sorted(ids), len(ids), json.dumps(asdict(plan))])
+    return plan

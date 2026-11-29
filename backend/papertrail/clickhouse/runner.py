@@ -138,6 +138,6 @@ def screening_metrics(db: Database, dataset: str) -> dict:
                 "rules_ms": sum(x[3] or 0 for x in rr), "total_ms": d[2],   # total includes building entries + graph
                 "rules": [dict(zip(["rule_id", "status", "hits", "duration_ms", "reason"], x)) for x in rr]}
     for e in out["engines"].values():
-        e["headline"] = (f"{e['rules_ok']} rules on {e['ledger_rows']:,} ledger rows "
+        e["headline"] = (f"{e['rules_ok']} rules on {e['ledger_rows']:,} ledger lines "
                          f"in {e['rules_ms'] / 1000:.2f} s ({e['engine']})")
     return out
