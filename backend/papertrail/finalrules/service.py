@@ -130,16 +130,44 @@ def export_docs(settings: Settings, db: Database, dataset: str) -> dict:
             "scans_from_vision": n_vision, "scans_unread": n_image_unread}
 
 
-def dry_run(settings: Settings, dataset: str, skip_free: bool = False, timeout: int = 1800) -> dict:
-    """analysis/run_case.py <ds> (never --spend): what it would request next, and who is accusation-ready."""
+# run_case.py writes one log per script as each finishes: that is how we know which part is running
+PARTS = [("free_screens.log", "ledger rules F1-F5 across every ledger line"), ("free_assessment.log", "clearing innocent look-alikes"),
+         ("free_screens_ext.log", "ledger rules F1c-F13"), ("rules_r1.log", "evidence rules on the documents"),
+         ("rules_ext_r1.log", "extended evidence rules"), ("", "evidence gate and drafts")]
+
+
+def dry_run(settings: Settings, dataset: str, skip_free: bool = False, timeout: int = 1800,
+            say: Callable[[str], None] | None = None) -> dict:
+    """analysis/run_case.py <ds> (never --spend): what it would request next, and who is accusation-ready.
+    With `say`, reports which part is running every 20 s (the free rules take minutes on a large ledger)."""
+    import tempfile
+    import time
     ws = workspace(settings)
     out = ws / "analysis" / "out" / dataset
+    out.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(out / "accusations", ignore_errors=True)       # drafts are rewritten from scratch each run
+    for name, _ in PARTS:                                        # this run's logs only
+        if name and not (skip_free and name.startswith("free_")):
+            (out / name).unlink(missing_ok=True)
     cmd = [sys.executable, "-P", "analysis/run_case.py", dataset] + (["--skip-free"] if skip_free else [])
-    r = subprocess.run(cmd, cwd=ws, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
-    (out / "run_case.log").write_text(r.stdout + r.stderr, encoding="utf-8")
-    if r.returncode != 0:
-        raise RuntimeError(f"run_case.py exit {r.returncode}: {(r.stderr or r.stdout).strip().splitlines()[-1:]}")
+    t0 = time.time()
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as buf:
+        p = subprocess.Popen(cmd, cwd=ws, stdout=buf, stderr=subprocess.STDOUT, text=True)
+        last, told = 0.0, ""
+        while p.poll() is None:
+            time.sleep(1)
+            if time.time() - t0 > timeout:
+                p.kill()
+                raise RuntimeError(f"run_case.py did not finish in {timeout} s")
+            part = next((label for name, label in PARTS if not name or not (out / name).exists()), "")
+            if say and (part != told or time.time() - last >= 20):
+                say(f"Working: {part} ({time.time() - t0:.0f} s elapsed, 0 units)")
+                last, told = time.time(), part
+        buf.seek(0)
+        text = buf.read()
+    (out / "run_case.log").write_text(text, encoding="utf-8")
+    if p.returncode != 0:
+        raise RuntimeError(f"run_case.py exit {p.returncode}: {text.strip().splitlines()[-1:]}")
     cached = {p.stem for p in (ws / "data" / dataset / "pbc").glob("*.json")}
     round1 = []
     if (out / "case_leads.csv").exists():
@@ -164,41 +192,42 @@ def run(settings: Settings, db: Database, dataset: str, max_units: int, say: Cal
     def fetch(entries: list[str], label: str) -> int:
         left = max_units - (units_spent(db, dataset, fp) - start)
         if not entries:
-            say(f"{label}: nothing new to request")
+            say(f"{label.capitalize()}: nothing new to request.")
             return 0
         take = entries[:max(0, left)]
         if len(take) < len(entries):
-            say(f"{label}: {len(entries)} asked for, only {len(take)} fit in this run's cap of {max_units} units")
+            say(f"{label.capitalize()}: {len(entries)} entries needed, {len(take)} fit within this run's limit of {max_units} units.")
         if not take:
             return 0
-        plan = entries_plan(settings, db, dataset, take, f"final rule set {label}")
-        say(f"{label}: requesting {plan.units} entries (plan {plan.plan_id})")
+        plan = entries_plan(settings, db, dataset, take, f"evidence rules {label}")
+        say(f"{label.capitalize()}: requesting {plan.units} entries (1 unit each).")
         r = execute_plan(settings, db, dataset, plan.plan_id)
         req = r.get("requested") or []
         dl = r.get("downloads") or {}
-        say(f"{label}: requested {len(req) if isinstance(req, list) else req}, errors {len(r.get('errors') or [])}"
-            + (f", stopped: {r['stopped']}" if r.get("stopped") else "") + f"; downloaded {dl.get('downloaded', 0)} files")
+        say(f"{label.capitalize()}: {len(req) if isinstance(req, list) else req} entries received, {len(r.get('errors') or [])} errors"
+            + (f", stopped: {r['stopped']}" if r.get("stopped") else "") + f"; {dl.get('downloaded', 0):,} files downloaded.")
         ext = extract_all(settings, db, dataset, use_model=use_model)   # scans read once by the vision tier (cached)
-        say(f"{label}: read documents: " + ", ".join(f"{k} {v}" for k, v in ext.items() if isinstance(v, (int, float))))
+        say(f"{label.capitalize()}: {int(ext.get('documents') or 0):,} documents read.")
         return plan.units
 
     ws = prepare(settings, dataset)
-    say(f"workspace {ws}")
     e = export_docs(settings, db, dataset)
-    say(f"documents held: {e}")
-    res = dry_run(settings, dataset)
-    say(f"free rules: {len(res['round1'])} round-1 leads to request; " + "; ".join(res["log"]))
+    say(f"On file: {e['documents']:,} documents for {e['entries']:,} entries.")
+    say("Applying the ledger rules to every ledger line (a few minutes on a large ledger, 0 units).")
+    res = dry_run(settings, dataset, say=say)
+    say(f"Ledger rules done: {len(res['round1'])} round-1 entries still to request.")
     fetch(res["round1"], "round 1")
     for i in range(1, max_rounds + 1):
-        say(f"documents held: {export_docs(settings, db, dataset)}")
-        res = dry_run(settings, dataset, skip_free=True)
+        e = export_docs(settings, db, dataset)
+        say(f"On file: {e['documents']:,} documents for {e['entries']:,} entries.")
+        res = dry_run(settings, dataset, skip_free=True, say=say)
         store(settings, db, dataset)
-        say(f"after round {i}: {len(res['drafts'])} accusation-ready; next round asks for {len(res['round2'])} entries")
+        say(f"After round {i}: {len(res['drafts'])} people pass the evidence gate; the next round needs {len(res['round2'])} entries.")
         if not res["round2"] or not fetch(res["round2"], f"round 2.{i}"):
             break
     spent = units_spent(db, dataset, fp) - start
-    say(f"done: {spent} units in this run, {units_spent(db, dataset, fp)} in all on {dataset}; "
-        f"{len(res['drafts'])} accusation-ready (dry run, nothing sent)")
+    say(f"Done: {spent} new units in this run, {units_spent(db, dataset, fp)} in total on this token; "
+        f"{len(res['drafts'])} people pass the evidence gate. Nothing has been sent.")
     return res | {"units_this_run": spent, "units_total": units_spent(db, dataset, fp)}
 
 

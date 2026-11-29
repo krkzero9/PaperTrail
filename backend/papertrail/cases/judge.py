@@ -379,7 +379,7 @@ def build_cases(settings: Settings, db: Database, dataset: str, model: JsonModel
                              "strength": "strong" if f["level"] == "RED" and f["code"] in RS_MONEY else
                                          "medium" if f["level"] in ("RED", "AMBER") else "weak",
                              "entry_id": (f["entries"] or [None])[0], "document_id": (f["docs"] or [None])[0],
-                             "doc_type": "final rule set", "related_entries": f["entries"][1:40], "related_documents": f["docs"][1:20],
+                             "doc_type": "evidence rule", "related_entries": f["entries"][1:40], "related_documents": f["docs"][1:20],
                              "text": f"{f['level']} {f['code']} {f['rule']}: {f['detail']}"[:400]})
         have_docs = {d["document_id"] for d in ev["documents"]}
         extra = sorted({d for f in rf for d in f["docs"]} - have_docs)
@@ -427,7 +427,7 @@ def build_cases(settings: Settings, db: Database, dataset: str, model: JsonModel
                        "facts": [f"{f['level']} {f['code']} {f['rule']}: {f['detail']}"[:260] for f in rf][:8]}
             if rdy:
                 verdict, conf = "knowing", 0.95
-                t0.reasons.insert(0, f"final rule set gate met: money-trail rule(s) {', '.join(rdy['money_rules']) or '-'} on this person"
+                t0.reasons.insert(0, f"evidence gate met: money-trail rule(s) {', '.join(rdy['money_rules']) or '-'} on this person"
                                      + (f", own act(s) {', '.join(rdy['acts'])}" if rdy["acts"] else "")
                                      + "; no innocent explanation on the same entries")
                 t0.key_findings = list(dict.fromkeys(rs_keys + list(t0.key_findings)))[:8]
@@ -440,8 +440,8 @@ def build_cases(settings: Settings, db: Database, dataset: str, model: JsonModel
                 verdict, conf = "unclear", min(conf, 0.5)
                 why = ("an innocent explanation is on file (" + ", ".join(ruleset["green"]) + ")") if ruleset["green"] else \
                       "no money-trail rule reaches this person: whoever keyed, overrode or posted on instruction is not accused unless the money reached them"
-                t0.reasons.insert(0, f"final rule set gate NOT met: {why}")
-                t0.checks = [{"id": "money", "label": "Money-trail rule on this person (final rule set gate)", "ok": False, "required": True}] + list(t0.checks)
+                t0.reasons.insert(0, f"evidence gate not met: {why}")
+                t0.checks = [{"id": "money", "label": "Money-trail rule on this person (evidence gate)", "ok": False, "required": True}] + list(t0.checks)
         tf = team.get(s["person_id"], [])
         red = sorted({f["code"] for f in tf if f["level"] == "RED"})
         team_view = {"ran": bool(team), "red": red, "amber": sorted({f["code"] for f in tf if f["level"] == "AMBER"}),

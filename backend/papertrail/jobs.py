@@ -20,8 +20,8 @@ from urllib.parse import parse_qs, urlsplit
 from papertrail.config import Settings
 from papertrail.db import Database
 
-STAGES = ["Load the books", "Screen the ledger", "Rank the suspects", "Request documents (final rule set)",
-          "Team rule engine", "Apply the gate and judge", "Draft accusations"]
+STAGES = ["Workspace reset", "Ledger ingestion", "Ledger screening", "Risk ranking", "Evidence requests",
+          "Independent rule check", "Evidence gate", "Accusation drafts"]
 RULESET_CAP = 130          # units one run of the final rule set may spend (round 1 + round 2); the dataset budget still caps
 
 
@@ -34,6 +34,7 @@ class Job:
     dataset: str
     use_model: bool
     spend: bool
+    fresh: bool = True                       # clear earlier results first (paid documents are always kept)
     label: str = "Run the whole pipeline"
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     started: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
@@ -53,7 +54,7 @@ class Job:
 
     def view(self) -> dict:
         return {"id": self.id, "label": self.label, "dataset": self.dataset, "status": self.status, "stage": self.stage, "stages": STAGES if self.label == "Run the whole pipeline" else [self.label],
-                "done_stages": self.done_stages, "skipped": self.skipped, "use_model": self.use_model, "spend": self.spend,
+                "done_stages": self.done_stages, "skipped": self.skipped, "use_model": self.use_model, "spend": self.spend, "fresh": self.fresh,
                 "started": self.started.isoformat(timespec="seconds"),
                 "finished": self.finished.isoformat(timespec="seconds") if self.finished else None,
                 "lines": self.lines[-200:], "summary": self.summary}
@@ -63,6 +64,39 @@ def _has(db: Database, schema: str, table: str) -> bool:
     with db.connect() as con:
         return bool(con.execute("SELECT 1 FROM information_schema.tables WHERE table_schema = ? AND table_name = ?",
                                 [schema, table]).fetchone())
+
+
+def reset_results(settings: Settings, db: Database, dataset: str) -> dict:
+    """A fresh run: drop everything DERIVED for the dataset so every rule runs from scratch.
+
+    Kept on purpose: the documents we paid for and their readings (requesting an entry again is billed again), the call
+    logs api_calls / llm_calls (units and tokens really spent; the server's meter cannot be reset either), executed
+    document plans, and accusations that were sent or withdrawn (history)."""
+    import shutil
+    from papertrail.db import APP_SCHEMA
+    from papertrail.finalrules.service import workspace
+    cleared: dict[str, int] = {}
+    stmts = {
+        "cases": "DELETE FROM {a}.cases WHERE dataset = ?",
+        "drafts not sent": "DELETE FROM {a}.accusation_drafts WHERE dataset = ? AND status IN ('draft', 'superseded', 'rejected')",
+        "rule set findings": "DELETE FROM {a}.ruleset_findings WHERE dataset = ?",
+        "rule set ready list": "DELETE FROM {a}.ruleset_ready WHERE dataset = ?",
+        "team findings": "DELETE FROM {a}.team_findings WHERE dataset = ?",
+        "ledger rule hits": "DELETE FROM {a}.rule_hits WHERE dataset = ?",
+        "rule runs": "DELETE FROM {a}.rule_runs WHERE dataset = ?",
+        "screening runs": "DELETE FROM {a}.screening_runs WHERE dataset = ?",
+        "suspects": "DELETE FROM {a}.suspects WHERE dataset = ?",
+        "triage": "DELETE FROM {a}.triage WHERE dataset = ?",
+        "plans not executed": "DELETE FROM {a}.doc_plans WHERE dataset = ? AND executed_at IS NULL",
+    }
+    for name, sql in stmts.items():
+        try:
+            with db.write() as con:
+                cleared[name] = len(con.execute(sql.format(a=APP_SCHEMA) + " RETURNING 1", [dataset]).fetchall())
+        except Exception:            # table not created yet: nothing to clear
+            cleared[name] = 0
+    shutil.rmtree(workspace(settings) / "analysis" / "out" / dataset, ignore_errors=True)   # the rule set's free stage reruns
+    return {k: v for k, v in cleared.items() if v}
 
 
 def run_pipeline(settings: Settings, db: Database, job: Job) -> None:
@@ -87,73 +121,87 @@ def run_pipeline(settings: Settings, db: Database, job: Job) -> None:
         if job.stage and job.stage not in job.done_stages:
             job.done_stages.append(job.stage)
         job.stage = name
-        log("started")
+        log("Started.")
 
     try:
-        stage(STAGES[0])
+        stage("Workspace reset")
+        paid = units_spent(db, ds, fp)
+        if job.fresh:
+            done = reset_results(settings, db, ds)
+            log("Cleared " + (", ".join(f"{v:,} {k}" for k, v in done.items()) if done else "nothing: the workspace was already empty") + ".")
+            log(f"Kept the evidence already paid for ({paid} units on this token) and the audit logs. Entries on file are never "
+                f"requested again, so this run pays only for new ones.")
+        else:
+            log("Skipped: earlier results are kept.")
+            job.skipped.append("Workspace reset")
+
+        stage("Ledger ingestion")
         if _has(db, ds, "ledger"):
-            log("ledger and records already loaded (free downloads kept)")
+            log("Ledger and company records are already loaded (free downloads).")
         else:
             r = ingest(settings, db, ds, refresh=False)
-            log(f"loaded {len(r.tables)} tables")
+            log(f"Loaded {len(r.tables)} tables from the free downloads.")
 
-        stage(STAGES[1])
+        stage("Ledger screening")
         t = time.time()
         r = screen(settings, db, ds)
-        log(f"24 ledger SQL rules in {time.time() - t:.0f} s: " + str({k: v for k, v in r.items() if isinstance(v, (int, float, str))})[:200])
+        log(f"Ran the 24 ledger rules over {int(r.get('entries') or 0):,} journal entries in {time.time() - t:.0f} s.")
 
-        stage(STAGES[2])
+        stage("Risk ranking")
         r = rank(settings, db, ds)
-        log(f"{len(r['suspects'])} suspects ranked")
+        log(f"Ranked {len(r['suspects'])} people by rule hits and role.")
 
-        stage(STAGES[3])
+        stage("Evidence requests")
         if job.spend:
             cap = min(RULESET_CAP, max(0, (budget or 0) - units_spent(db, ds, fp)))
-            log(f"free rules pick round 1, round 2 follows the documented acts; at most {cap} units in this run")
+            log(f"Round 1: one entry per lead from the free rules. Round 2: follow each documented act to the money. "
+                f"Limit for this run: {cap} units.")
             res = finalrules.run(settings, db, ds, max_units=cap, say=log, use_model=job.use_model)
         else:                                    # no spending: re-apply the rules to the documents already held (0 units)
-            log("spending is off: applying the rule set to the documents already held")
+            log("Requests are off: applying the evidence rules to the documents on file (0 units).")
             finalrules.prepare(settings, ds)
             extract_all(settings, db, ds, use_model=job.use_model)
-            log(f"documents held: {finalrules.export_docs(settings, db, ds)}")
-            res = finalrules.dry_run(settings, ds)
-            log(f"would request {len(res['round1'])} round-1 and {len(res['round2'])} round-2 entries")
-        log(f"stored: {finalrules.store(settings, db, ds)}")
-        for d in res["drafts"]:
-            log(f"accusation-ready: {d['name']}")
+            e = finalrules.export_docs(settings, db, ds)
+            log(f"On file: {e['documents']:,} documents for {e['entries']:,} entries.")
+            res = finalrules.dry_run(settings, ds, say=log)
+            log(f"Still to request: {len(res['round1'])} round-1 and {len(res['round2'])} round-2 entries.")
+        st = finalrules.store(settings, db, ds)
+        log(f"Evidence rules: {st['findings']:,} findings, {st['ready']} people pass the evidence gate.")
 
-        stage(STAGES[4])
+        stage("Independent rule check")
         try:
             r = run_engine(settings, db, ds)
-            log("second opinion: " + str({k: v for k, v in r.items() if isinstance(v, (int, float, str))})[:200])
+            log(f"Independent check: {int(r.get('findings') or 0):,} findings from {int(r.get('documents') or 0):,} documents.")
         except Exception as e:      # the cross-check never blocks judging
-            log(f"team engine skipped: {e}"[:300], "warn")
+            log(f"Independent check skipped: {e}"[:300], "warn")
 
-        stage(STAGES[5])
+        stage("Evidence gate")
         t = time.time()
         cases = build_cases(settings, db, ds, use_model=job.use_model)
         knowing = [c for c in cases if c["verdict"] == "knowing"]
-        log(f"{len(cases)} cases in {time.time() - t:.0f} s: {len(knowing)} accusation-ready, "
-            f"{sum(c['verdict'] == 'unclear' for c in cases)} open, {sum(c['verdict'] == 'innocent' for c in cases)} cleared")
+        log(f"{len(cases)} cases reviewed in {time.time() - t:.0f} s: {len(knowing)} accusation-ready, "
+            f"{sum(c['verdict'] == 'unclear' for c in cases)} open, {sum(c['verdict'] == 'innocent' for c in cases)} cleared.")
         for c in knowing:
-            log(f"ready: {c['name']} ({c['title']}): {', '.join((c.get('ruleset') or {}).get('money_rules', []))}")
+            log(f"Accusation-ready: {c['name']}, {c['title']} (rule {', '.join((c.get('ruleset') or {}).get('money_rules', []))})")
         for c in cases:
             rs = c.get("ruleset") or {}
             if rs.get("our_verdict") == "knowing" and not rs.get("ready"):
-                log(f"held back by the gate: {c['name']}: {c['tier0']['reasons'][0][:160]}", "warn")
+                why = "an innocent explanation is on file" if rs.get("green") else \
+                      "they keyed, overrode or posted the entries, but the money did not reach them (clerk trap)"
+                log(f"Not accused, by design: {c['name']}: {why}.")
 
-        stage(STAGES[6])
+        stage("Accusation drafts")
         d = draft_all(settings, db, ds)
-        log(f"{len(d)} drafts written; nothing sent")
+        log(f"{len(d)} drafts ready for sign-off. Nothing has been sent.")
         job.done_stages.append(job.stage)
         job.summary = {"cases": len(cases), "proven": len(knowing), "drafts": len(d), "units": units_spent(db, ds, fp),
-                       "budget": budget}
+                       "units_before": paid, "units_this_run": units_spent(db, ds, fp) - paid, "budget": budget}
         job.status = "done"
     except Stopped:
-        job.log("stopped on request before this stage", "warn")
+        job.log("Stopped on request before this stage.", "warn")
         job.status = "stopped"
     except Exception as e:
-        job.log(f"failed: {type(e).__name__}: {e}"[:500], "error")
+        job.log(f"Failed: {type(e).__name__}: {e}"[:500], "error")
         job.status = "failed"
     finally:
         job.finished = datetime.now(timezone.utc)
@@ -210,13 +258,14 @@ for _name in ("papertrail", "httpx"):
 
 
 def start(settings: Settings, db: Database, dataset: str, use_model: bool, spend: bool,
-          runner: Callable[[Settings, Database, Job], None] = run_pipeline, label: str = "Run the whole pipeline") -> Job:
+          runner: Callable[[Settings, Database, Job], None] = run_pipeline, label: str = "Run the whole pipeline",
+          fresh: bool = True) -> Job:
     """Start a job in a background thread; one job at a time across datasets (DuckDB has one writer)."""
     with _LOCK:
         if any(j.status == "running" for j in _JOBS.values()):
             busy = next(j for j in _JOBS.values() if j.status == "running")
             raise RuntimeError(f"'{busy.label}' is still running on {busy.dataset}")
-        job = Job(dataset=dataset, use_model=use_model, spend=spend, label=label)
+        job = Job(dataset=dataset, use_model=use_model, spend=spend, label=label, fresh=fresh)
         _JOBS[dataset] = job
         _BY_ID[job.id] = job
 
@@ -251,10 +300,10 @@ def _step(label: str, body: Callable[[Settings, Database, Job], None]) -> Callab
         try:
             body(settings, db, job)
             job.done_stages.append(label)
-            job.log(f"finished in {time.time() - t:.1f} s")
+            job.log(f"Finished in {time.time() - t:.1f} s.")
             job.status = "done"
         except Exception as e:
-            job.log(f"failed: {type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"[:400], "error")
+            job.log(f"Failed: {type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"[:400], "error")
             job.status = "failed"
     return runner
 
@@ -262,17 +311,17 @@ def _step(label: str, body: Callable[[Settings, Database, Job], None]) -> Callab
 def _load(settings: Settings, db: Database, job: Job) -> None:
     from papertrail.ingest.service import ingest
     ds = job.dataset
-    job.log("downloading ledger and records if missing (free), unpacking, loading every CSV into DuckDB")
+    job.log("Downloading the ledger and company records if missing (free), then loading every file into DuckDB.")
     r = ingest(settings, db, ds, refresh=False)
     for t in r.tables:
-        job.log(f"DuckDB {ds}.{t['table']}: {t['rows']:,} rows, {t['columns']} columns")
-    job.log(f"{len(r.tables)} tables in DuckDB schema {ds}; copying them into ClickHouse")
+        job.log(f"Loaded {t['table']}: {t['rows']:,} rows, {t['columns']} columns.")
+    job.log(f"{len(r.tables)} tables loaded. Copying them to ClickHouse.")
     try:
         from papertrail.web.clickhouse import _ch
         from papertrail.clickhouse.loader import load_dataset
         with _ch(settings) as ch:
             c = load_dataset(settings, db, ds, ch)
-        job.log(f"ClickHouse: {len(c.get('tables', []))} tables loaded in {(c.get('ms') or 0) / 1000:.2f} s")
+        job.log(f"ClickHouse: {len(c.get('tables', []))} tables copied in {(c.get('ms') or 0) / 1000:.2f} s.")
     except Exception as e:
         job.log(f"ClickHouse skipped: {e}"[:300], "warn")
 
@@ -281,18 +330,16 @@ def _screen(settings: Settings, db: Database, job: Job) -> None:
     from papertrail.screening.engine import ALL_RULES
     from papertrail.web.screening import _run
     ds = job.dataset
-    job.log(f"running the {len(ALL_RULES)} ledger SQL rules in DuckDB (document rules run later, in 'Read documents and judge')")
+    job.log(f"Running the {len(ALL_RULES)} ledger rules. Evidence rules run later, once documents are on file.")
     r = _run(settings, db, ds)
-    for k, v in r.items():
-        if isinstance(v, (int, float, str)):
-            job.log(f"{k}: {v}")
+    job.log(f"Screened {int(r.get('entries') or 0):,} journal entries in {(r.get('duration_ms') or 0) / 1000:.1f} s.")
     try:
         from papertrail.web.clickhouse import _ch
         from papertrail.clickhouse.runner import run_clickhouse_screening
-        job.log("running the same rules on ClickHouse and checking they find the same hits")
+        job.log("Running the same rules on ClickHouse to confirm identical hits.")
         with _ch(settings) as ch:
             c = run_clickhouse_screening(settings, db, ds, load=True, ch=ch)
-        job.log(f"ClickHouse parity: {c.get('parity_ok')}/{c.get('rules_ok')} rules identical")
+        job.log(f"ClickHouse: {c.get('parity_ok')} of {c.get('rules_ok')} rules give identical hits.")
     except Exception as e:
         job.log(f"ClickHouse skipped: {e}"[:300], "warn")
 
@@ -300,51 +347,55 @@ def _screen(settings: Settings, db: Database, job: Job) -> None:
 def _rank(settings: Settings, db: Database, job: Job) -> None:
     from papertrail.web.suspects import _compute
     r = _compute(settings, db, job.dataset)
-    job.log(f"{len(r['suspects'])} suspects ranked, {r.get('cleared', 0) if not isinstance(r.get('cleared'), list) else len(r['cleared'])} cleared")
+    job.log(f"Ranked {len(r['suspects'])} people; {r.get('cleared', 0) if not isinstance(r.get('cleared'), list) else len(r['cleared'])} cleared")
     for x in r["suspects"][:8]:
-        job.log(f"#{x.get('rank', '?')} {x.get('name')} ({x.get('title') or ''}) score {x.get('score', 0):.2f}")
+        job.log(f"{x.get('rank', '?')}. {x.get('name')}, {x.get('title') or 'no title'}: risk score {x.get('score', 0):.2f}")
 
 
 def _triage(settings: Settings, db: Database, job: Job) -> None:
     from papertrail.llm.triage import run_triage
     rows = run_triage(settings, db, job.dataset)
     for r in rows:
-        job.log(f"{r['name']}: worth {r.get('worth')}, priority {r.get('priority')}{' · VETOED' if r.get('vetoed') else ''}")
-    job.log(f"{len(rows)} suspects triaged, {sum(1 for r in rows if r.get('vetoed'))} vetoed")
+        job.log(f"{r['name']}: value {r.get('worth')}, priority {r.get('priority')}{' (vetoed)' if r.get('vetoed') else ''}")
+    job.log(f"{len(rows)} people triaged, {sum(1 for r in rows if r.get('vetoed'))} vetoed.")
 
 
 def _judge(settings: Settings, db: Database, job: Job) -> None:
     from papertrail.cases.judge import build_cases
     from papertrail.llm.extract import extract_all
     ds, um = job.dataset, job.use_model
-    job.log("reading every downloaded document once (HTML/CSV by code, scans by the cheapest model; cached)")
+    job.log("Reading each document once: HTML, CSV and text PDFs by code, scans by the smallest model. Readings are cached.")
     ext = extract_all(settings, db, ds, use_model=um)
-    job.log("read: " + ", ".join(f"{k} {v}" for k, v in ext.items() if isinstance(v, (int, float))))
+    job.log(f"{int(ext.get('documents') or 0):,} documents read.")
     if um and settings.llm.extract_audit.enabled:
         from papertrail.llm.extract_audit import run_audit
-        job.log("reading check: spot-checking extracted fields")
+        job.log("Reading check: spot-checking the extracted fields.")
         run_audit(settings, db, ds, use_model=um)
     try:
         from papertrail.teamrules.service import run_engine
-        job.log("team rule engine (66 document rules) on the same documents")
+        job.log("Independent rule check on the same documents.")
         r = run_engine(settings, db, ds)
-        job.log("team engine: " + str({k: v for k, v in r.items() if isinstance(v, (int, float, str))})[:240])
+        job.log(f"Independent check: {int(r.get('findings') or 0):,} findings from {int(r.get('documents') or 0):,} documents.")
     except Exception as e:
-        job.log(f"team engine skipped: {e}"[:300], "warn")
+        job.log(f"Independent check skipped: {e}"[:300], "warn")
     try:
         from papertrail.finalrules import service as finalrules
         finalrules.prepare(settings, ds)
-        job.log(f"final rule set on the documents held (0 units): {finalrules.export_docs(settings, db, ds)}")
-        res = finalrules.dry_run(settings, ds, skip_free=(finalrules.workspace(settings) / "analysis" / "out" / ds / "case_leads.csv").exists())
-        job.log(f"final rule set: {finalrules.store(settings, db, ds)}; would still request {len(res['round1'])} round-1, {len(res['round2'])} round-2")
+        e = finalrules.export_docs(settings, db, ds)
+        job.log(f"Evidence rules on the {e['documents']:,} documents on file (0 units).")
+        res = finalrules.dry_run(settings, ds, say=job.log,
+                                 skip_free=(finalrules.workspace(settings) / "analysis" / "out" / ds / "case_leads.csv").exists())
+        st = finalrules.store(settings, db, ds)
+        job.log(f"Evidence rules: {st['findings']:,} findings, {st['ready']} people pass the gate; still to request: "
+                f"{len(res['round1'])} round-1, {len(res['round2'])} round-2 entries.")
     except Exception as e:
-        job.log(f"final rule set skipped: {e}"[:300], "warn")
-    job.log("judging: the final rule set's gate decides; our 20 document rules and the team engine are shown as support")
+        job.log(f"Evidence rules skipped: {e}"[:300], "warn")
+    job.log("Applying the evidence gate. Supporting findings and the independent rule check are shown with each case.")
     cases = build_cases(settings, db, ds, use_model=um)
     k = [c for c in cases if c["verdict"] == "knowing"]
     for c in sorted(k, key=lambda c: -c["confidence"]):
-        job.log(f"proven: {c['name']} ({c['title']}) {c['confidence']:.2f}")
-    job.log(f"{len(cases)} cases: {len(k)} proven, {sum(c['verdict'] == 'unclear' for c in cases)} open, "
+        job.log(f"Accusation-ready: {c['name']}, {c['title']}")
+    job.log(f"{len(cases)} cases reviewed: {len(k)} accusation-ready, {sum(c['verdict'] == 'unclear' for c in cases)} open, "
             f"{sum(c['verdict'] == 'innocent' for c in cases)} cleared")
     job.summary = {"cases": len(cases), "proven": len(k)}
 
@@ -353,15 +404,15 @@ def _drafts(settings: Settings, db: Database, job: Job) -> None:
     from papertrail.accuse.service import draft_all
     d = draft_all(settings, db, job.dataset)
     for x in d:
-        job.log(f"draft: {x.get('name')}: {len(x.get('transaction_ids', []))} entries, {len(x.get('document_ids', []))} documents, "
+        job.log(f"Draft for {x.get('name')}: {len(x.get('transaction_ids', []))} entries, {len(x.get('document_ids', []))} documents, "
                 f"{round(100 * (x.get('confidence') or 0))}%")
-    job.log(f"{len(d)} drafts written; nothing sent")
+    job.log(f"{len(d)} drafts ready for sign-off. Nothing has been sent.")
 
 
 STEPS: dict[str, tuple[str, Callable[[Settings, Database, Job], None]]] = {
-    "load": ("Load the books", _load), "screen": ("Screen the ledger", _screen), "rank": ("Rank the suspects", _rank),
-    "triage": ("Ask Gemini before spending", _triage), "judge": ("Read documents and judge", _judge),
-    "drafts": ("Draft accusations", _drafts),
+    "load": ("Ledger ingestion", _load), "screen": ("Ledger screening", _screen), "rank": ("Risk ranking", _rank),
+    "triage": ("Pre-request triage", _triage), "judge": ("Evidence review and gate", _judge),
+    "drafts": ("Accusation drafts", _drafts),
 }
 
 
@@ -377,10 +428,11 @@ def start_finalrules(settings: Settings, db: Database, dataset: str, max_units: 
         from papertrail.finalrules.service import run
         from papertrail.finalrules.service import store
         r = run(settings, db, job.dataset, max_units=max_units, say=job.log, use_model=job.use_model)
-        job.log(f"stored: {store(settings, db, job.dataset)}")
+        st = store(settings, db, job.dataset)
+        job.log(f"Evidence rules: {st['findings']:,} findings, {st['ready']} people pass the evidence gate.")
         for d in r["drafts"]:
-            job.log(f"accusation-ready: {d['name']} ({d['employee_id']}): {len(d['transaction_ids'])} entries, "
+            job.log(f"Accusation-ready: {d['name']} ({d['employee_id']}): {len(d['transaction_ids'])} entries, "
                     f"{len(d['document_ids'])} documents")
         job.summary = {"proven": len(r["drafts"]), "units": r["units_total"], "units_this_run": r["units_this_run"]}
-    label = "Final rule set"
+    label = "Evidence requests"
     return start(settings, db, dataset, use_model=use_model, spend=True, runner=_step(label, body), label=label)

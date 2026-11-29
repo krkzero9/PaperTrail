@@ -190,7 +190,7 @@ def create_draft(settings: Settings, db: Database, dataset: str, person_id: str,
             raise AccuseError("an accusation needs at least one entry and one document we received")
         nearby = "; ".join(f"{c.get('name', '')} ({c.get('title', '')}) only processed the entries" for c in case.get("cleared_nearby", [])[:3])
         reasoning = _fit(rdy["reasoning"] + (f" Not accused: {nearby}." if nearby else ""))
-        source, use_model = "final rule set (tier 0, no model)", False
+        source, use_model = "evidence rules (no model)", False
     else:
         entries, docs = _pick_evidence(db, dataset, case, settings.accuse.max_entries)
         if not entries or not docs:

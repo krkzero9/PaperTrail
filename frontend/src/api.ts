@@ -30,7 +30,7 @@ export interface Job {
   id?: string; label?: string
   dataset: Dataset; status: 'idle' | 'running' | 'done' | 'failed' | 'stopped'; stage?: string; stages: string[]
   done_stages: string[]; skipped: string[]; lines: JobLine[]; started?: string; finished?: string | null
-  use_model?: boolean; spend?: boolean; summary?: { cases?: number; proven?: number; drafts?: number; units?: number; budget?: number }
+  use_model?: boolean; spend?: boolean; summary?: { cases?: number; proven?: number; drafts?: number; units?: number; budget?: number; units_before?: number; units_this_run?: number }
   live?: JobLive
 }
 export interface RulesetView { ran: boolean; ready: boolean; money_rules: string[]; acts: string[]; red: string[]; amber: string[]; green: string[]; our_verdict?: string; facts: string[] }
@@ -149,8 +149,8 @@ export const api = {
   casesRun: (ds: Dataset, useModel: boolean) =>
     call<{ extraction: Record<string, unknown>; cases: CaseBrief[] }>('POST', `/cases/${ds}/run?use_model=${useModel}`),
   pipeline: (ds: Dataset) => call<Job>('GET', `/pipeline/${ds}`),
-  pipelineRun: (ds: Dataset, useModel: boolean, spend: boolean) =>
-    call<Job>('POST', `/pipeline/${ds}/run?use_model=${useModel}&spend=${spend}&confirm=${spend}`),
+  pipelineRun: (ds: Dataset, useModel: boolean, spend: boolean, fresh = true) =>
+    call<Job>('POST', `/pipeline/${ds}/run?use_model=${useModel}&spend=${spend}&confirm=${spend}&fresh=${fresh}`),
   pipelineStep: (ds: Dataset, step: string, useModel = true) => call<Job>('POST', `/pipeline/${ds}/step/${step}?use_model=${useModel}`),
   job: (id: string) => call<Job>('GET', `/pipeline/job/${id}`),
   finalRules: (ds: Dataset, maxUnits: number) => call<Job>('POST', `/pipeline/${ds}/finalrules?max_units=${maxUnits}&confirm=true`),

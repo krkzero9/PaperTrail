@@ -772,7 +772,7 @@ function RulesetCard({ r, tech }: { r: RulesetView; tech: boolean }) {
   const held = !r.ready && r.our_verdict === 'knowing'
   return (
     <section className="card" aria-labelledby="rs">
-      <h2 id="rs">Final rule set</h2>
+      <h2 id="rs">Evidence gate</h2>
       <p><span className={`pill ${r.ready ? 'ok' : held ? 'wrong' : 'weak'}`}>{r.ready ? 'Gate met' : held ? 'Held back' : 'Gate not met'}</span></p>
       <ul className="checks">
         <li className={r.money_rules.length ? 'ok' : 'no'}><span aria-hidden="true">{r.money_rules.length ? '✓' : '✕'}</span>Money reached this person{r.money_rules.length ? `: ${r.money_rules.join(', ')}` : ''}</li>
@@ -781,21 +781,21 @@ function RulesetCard({ r, tech }: { r: RulesetView; tech: boolean }) {
       </ul>
       {held && <p className="mut sm">Our own rules pointed at this person, but no money-trail rule does. Whoever keyed, overrode or posted on instruction is not accused unless the money reached them.</p>}
       {r.facts.length > 0 && <ul className="mut sm">{r.facts.slice(0, 5).map((f, i) => <li key={i}>{f}</li>)}</ul>}
-      <Tech on={tech}>finalrules · run_case.py gate (RULES.md section 7) on the cached documents · 0 units, 0 tokens · a score is never enough</Tech>
+      <Tech on={tech}>evidence rules · gate (RULES.md section 7) on the cached documents · 0 units, 0 tokens · a score is never enough</Tech>
     </section>
   )
 }
 
 function TeamCheck({ t, knowing, tech }: { t: TeamView; knowing: boolean; tech: boolean }) {
   const red = t.red.length > 0
-  const line = red ? `Rule engine marks this person RED: ${t.red.join(', ')}`
-    : t.amber.length ? `Rule engine has leads only: ${t.amber.join(', ')}` : 'Rule engine has no finding for this person'
+  const line = red ? `The independent rules mark this person RED: ${t.red.join(', ')}`
+    : t.amber.length ? `The independent rules have leads only: ${t.amber.join(', ')}` : 'The independent rules have no finding for this person'
   return (
     <section className="card" aria-labelledby="team">
-      <h2 id="team">Second opinion</h2>
+      <h2 id="team">Independent rule check</h2>
       <p><span className={`pill ${t.agrees ? 'ok' : 'open'}`}>{t.agrees ? 'Agrees' : 'Differs'}</span> {line}</p>
-      {!t.agrees && <p className="mut sm">{knowing ? 'Our judge accuses, the rule engine does not: read the evidence before signing.'
-        : 'The rule engine accuses, our judge does not: check what it saw.'}</p>}
+      {!t.agrees && <p className="mut sm">{knowing ? 'The evidence gate is met, but the independent rules have no RED: read the evidence before signing.'
+        : 'The independent rules mark RED, but the evidence gate is not met: check what they saw.'}</p>}
       {t.facts.length > 0 && <ul className="mut sm">{t.facts.slice(0, 4).map((f, i) => <li key={i}>{f}</li>)}</ul>}
       <Tech on={tech}>teamrules · the team's document rule engine (RULES.md), run on the same cached documents · 0 units, 0 tokens</Tech>
     </section>
@@ -1019,7 +1019,7 @@ function PipelineSteps({ sh, log, calls, units }: { sh: Shared; log: RunLog; cal
       let j: Job
       if (step === 'finalrules') {           // spends units: a person confirms the cap first
         const left = Math.max(0, (eff?.budget ?? 0) - (eff?.units ?? 0)), cap = Math.min(130, left)
-        if (!window.confirm(`Request the documents the final rule set asks for on ${ds}? Spends at most ${cap} units in this run (${left} left). It never accuses.`)) { setOut(null); return }
+        if (!window.confirm(`Request the evidence the rules ask for on ${ds}? Spends at most ${cap} units in this run (${left} left). Nothing is sent without sign-off.`)) { setOut(null); return }
         j = await api.finalRules(ds, cap)
       } else j = await api.pipelineStep(ds, step, useModel)
       setOut({ label, status: j.status as 'running', lines: j.lines, started: j.started })
@@ -1048,36 +1048,36 @@ function PipelineSteps({ sh, log, calls, units }: { sh: Shared; log: RunLog; cal
       {busy === label ? 'Running…' : <><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>{text}</>}
     </button>
   const steps: Step[] = [
-    { title: 'Load the books', text: 'Ledger and company records are free downloads, loaded into DuckDB, then copied into ClickHouse (MergeTree) once per dataset.',
+    { title: 'Ledger ingestion', text: 'Ledger and company records are free downloads, loaded into DuckDB, then copied into ClickHouse (MergeTree) once per dataset.',
       cost: ['no units', 'no tokens', 'DuckDB', 'ClickHouse'],
       status: duck ? `Loaded ${duck.ledger_rows.toLocaleString()} ledger lines (${(duck.entries ?? 0).toLocaleString()} entries).` : scr?.run ? `Loaded: ${scr.run.entries.toLocaleString()} journal entries on file.` : 'Not loaded yet for this dataset.',
-      action: runBtn('Load the books', 'load') },
-    { title: 'Screen the ledger', text: 'SQL rules over every journal line (segregation of duties, approval limits, duplicates, payees not in the master, ...). Thresholds come from the company\'s own policies and data. ClickHouse runs the same rules alongside and checks it finds the same hits.',
+      action: runBtn('Ledger ingestion', 'load') },
+    { title: 'Ledger screening', text: 'SQL rules over every journal line (segregation of duties, approval limits, duplicates, payees not in the master, ...). Thresholds come from the company\'s own policies and data. ClickHouse runs the same rules alongside and checks it finds the same hits.',
       cost: ['no units', 'no tokens', 'DuckDB', 'ClickHouse'],
       status: scr?.run ? `${scr.run.entries.toLocaleString()} entries screened with ${sh.rules.length} ledger SQL rules (the document rules run in step 5).${ch ? ` ClickHouse ran ${ch.rules_ok} of them (the others are DuckDB only) in ${(ch.rules_ms / 1000).toFixed(2)} s; ${ch.parity_ok} of ${ch.rules_ok} give identical hits.` : ''}` : 'Not screened yet.',
-      action: runBtn('Screen the ledger', 'screen') },
-    { title: 'Rank the suspects', text: 'Scores every person from the rule hits by role (who prepared, approved, keyed the bank account) and how many independent rule families point at them. Innocent look-alikes are cleared here. Used for the overview; the rule set picks what to request.',
+      action: runBtn('Ledger screening', 'screen') },
+    { title: 'Risk ranking', text: 'Scores every person from the rule hits by role (who prepared, approved, keyed the bank account) and how many independent rule families point at them. Innocent look-alikes are cleared here. Used for the overview; the rule set picks what to request.',
       cost: ['no units', 'no tokens'],
       status: cases.length ? `${cases.length} people ranked: ${knowing} accusation-ready, ${open.length - knowing} open, ${cleared.length} cleared.` : 'Not ranked yet.',
-      action: runBtn('Rank the suspects', 'rank') },
-    { title: 'Request documents (final rule set)', text: 'The rule set\'s free rules (F1–F13) pick one ledger entry per lead and clear look-alikes for free. Round 2 then asks for the first payslip of anyone whose own act is documented, to see where the money went. One unit per entry, never the same entry twice.',
+      action: runBtn('Risk ranking', 'rank') },
+    { title: 'Evidence requests', text: 'The ledger rules (F1–F13) pick one ledger entry per lead and clear look-alikes for free. Round 2 then asks for the first payslip of anyone whose own act is documented, to see where the money went. One unit per entry, never the same entry twice.',
       cost: ['1 unit per entry', 'Cortea PBC', 'no tokens to choose'],
       status: `${eff?.units ?? 0} of ${eff?.budget ?? 0} units used on ${eff?.requested_ids ?? 0} entries; they came with ${eff?.documents ?? 0} documents, ${eff?.documents_downloaded ?? 0} downloaded.`,
       action: <div className="row">
-        {runBtn('Request documents (final rule set)', 'finalrules')}
+        {runBtn('Evidence requests', 'finalrules')}
         <a className="btn" href="#/overview">Open the plan</a>
       </div> },
-    { title: 'Apply the rules and the gate', text: 'Code reads HTML, CSV and text PDFs for free; scans and photographs are read once by the cheapest model. The final rule set then decides: accusation-ready needs a money-trail rule on the person, their own act, and no innocent explanation on the same entries. Whoever only keyed, overrode or posted on instruction is held back. No model decides a verdict.',
+    { title: 'Evidence review and gate', text: 'Code reads HTML, CSV and text PDFs for free; scans and photographs are read once by the cheapest model. The evidence gate then decides: accusation-ready needs a money-trail rule on the person, their own act, and no innocent explanation on the same entries. Whoever only keyed, overrode or posted on instruction is held back. No model decides a verdict.',
       cost: ['no units', `${short('tier1')} for scans only`, 'verdict: no tokens'],
       status: cases.length ? `${docs} documents read; ${knowing} accusation-ready, ${open.length - knowing} open, ${cleared.length} cleared.` : 'No cases yet.',
       action: <div className="row">
-        {runBtn('Apply the rules and the gate', 'judge')}
-        {runBtn('Apply the rules and the gate (no scan reading)', 'judge', 'Without scan reading (0 tokens)', false, false)}
+        {runBtn('Evidence review and gate', 'judge')}
+        {runBtn('Evidence review and gate (no scan reading)', 'judge', 'Skip scan reading (0 tokens)', false, false)}
       </div> },
-    { title: 'Draft accusations', text: 'Writes a draft for every accusation-ready person: the scheme\'s entries, the documents we received and the rule findings as reasoning. Sends nothing.',
+    { title: 'Accusation drafts', text: 'Writes a draft for every accusation-ready person: the scheme\'s entries, the documents we received and the rule findings as reasoning. Sends nothing.',
       cost: ['no units', 'no tokens'],
       status: `${drafts.filter((d) => d.status === 'draft').length} drafts waiting, ${drafts.filter((d) => d.status === 'rejected').length} rejected.`,
-      action: runBtn('Draft accusations', 'drafts') },
+      action: runBtn('Accusation drafts', 'drafts') },
     { title: 'Sign-off', text: 'A person reads the draft, types the name and signs. Only that click sends it. The dashboard itself sits behind a password and a Vonage SMS code.',
       cost: ['free call', 'Vonage Verify'],
       status: ds === 'practice' ? `${sent.length} filed: ${sent.filter((d) => d.correct === true).length} correct, ${sent.filter((d) => d.correct === false).length} wrong.` : `${sent.length} filed.`,
@@ -1101,7 +1101,7 @@ function PipelineSteps({ sh, log, calls, units }: { sh: Shared; log: RunLog; cal
                   <div className="state">{out.status === 'running' ? <span className="dots">{out.label}: working</span> : out.status === 'done' ? `${out.label}: finished` : `${out.label}: failed. The last lines say why.`}</div>
                   {out.lines.slice(-150).map((l, i) => (
                     <div key={i} className={`line ${l.level === 'error' ? 'err-line' : l.level === 'warn' ? 'warn-line' : l.level === 'detail' ? 'live-line' : ''}`}>
-                      <span className="ts">{l.ts.slice(11, 19)}</span>{l.text}</div>))}
+                      <span className="ts">{clock(l.ts)}</span>{l.text}</div>))}
                   {out.status === 'running' && <div className="line state">▍</div>}
                 </div>
               )}
@@ -1145,12 +1145,15 @@ function FailedDownloads({ sh, n }: { sh: Shared; n: number }) {
 
 // ---------- Run everything (one background job, live log) ----------
 
+const clock = (ts: string) => { const d = new Date(ts); return Number.isNaN(d.getTime()) ? ts.slice(11, 19) : d.toLocaleTimeString('en-GB') }
+
 function RunPanel({ sh }: { sh: Shared }) {
   const { ds } = sh
   const [job, setJob] = useState<Job | null>(null)
   const [err, setErr] = useState('')
   const [useModel, setUseModel] = useState(true)
   const [spend, setSpend] = useState(true)
+  const [fresh, setFresh] = useState(true)
   const [now, setNow] = useState(Date.now())
   const running = job?.status === 'running'
   const logRef = useRef<HTMLDivElement>(null)
@@ -1174,10 +1177,10 @@ function RunPanel({ sh }: { sh: Shared }) {
   async function start() {
     if (spend) {
       const left = Math.max(0, (sh.eff?.budget ?? 0) - (sh.eff?.units ?? 0))
-      if (!window.confirm(`This run requests documents on ${ds} and spends metered units (cap: ${left} left of ${sh.eff?.budget ?? '?'}). `
-        + 'The final rule set picks the entries (at most 130 units in one run). Each entry is requested once and cached. It never sends an accusation. Start?')) return
+      if (!window.confirm(`This run may request new evidence on ${ds}, which spends metered units (${left} of ${sh.eff?.budget ?? '?'} left). `
+        + 'The evidence rules choose the entries (at most 130 units per run). Each entry is requested once and kept on file. Nothing is ever sent without sign-off. Start?')) return
     }
-    try { setJob(await api.pipelineRun(ds, useModel, spend)); setErr('') } catch (e) { setErr((e as Error).message) }
+    try { setJob(await api.pipelineRun(ds, useModel, spend, fresh)); setErr('') } catch (e) { setErr((e as Error).message) }
   }
   async function stop() { try { setJob(await api.pipelineStop(ds)) } catch (e) { setErr((e as Error).message) } }
 
@@ -1189,45 +1192,48 @@ function RunPanel({ sh }: { sh: Shared }) {
   const secs = t0 ? Math.max(0, Math.round((t1 - t0) / 1000)) : 0
   const elapsed = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`
   const lv = job?.live
-  const head = !job || job.status === 'idle' ? 'Not run yet on this dataset'
+  const head = !job || job.status === 'idle' ? 'No run yet on this dataset'
     : running ? `Running · ${job.stage}` : job.status === 'done' ? 'Finished' : job.status === 'stopped' ? 'Stopped' : 'Failed'
 
   return (
     <section className="card runpanel" aria-labelledby="runall">
       <div className="cardhead flush">
-        <div><div className="eyebrow">One click, every step</div><h2 id="runall">Run the whole pipeline</h2></div>
+        <div><div className="eyebrow">Audit run</div><h2 id="runall">Full audit run</h2></div>
         <span className={`pill ${running ? 'open' : job?.status === 'done' ? 'ok' : job?.status === 'failed' ? 'wrong' : 'weak'}`}>
           {running && <span className="pulse" aria-hidden="true" />}{head}{t0 ? ` · ${elapsed}` : ''}</span>
       </div>
       <div className="run-controls">
-        <label className="toggle"><input type="checkbox" checked={useModel} disabled={running} onChange={(e) => setUseModel(e.target.checked)} /> Use Gemini</label>
-        <label className="toggle"><input type="checkbox" checked={spend} disabled={running} onChange={(e) => setSpend(e.target.checked)} /> Request documents (spends units)</label>
+        <label className="toggle"><input type="checkbox" checked={useModel} disabled={running} onChange={(e) => setUseModel(e.target.checked)} /> AI document reading</label>
+        <label className="toggle"><input type="checkbox" checked={spend} disabled={running} onChange={(e) => setSpend(e.target.checked)} /> Request new evidence (metered)</label>
+        <label className="toggle" title="Clears the cases, drafts, rule findings and screening results first. Documents already paid for are kept, so they are never requested (or billed) again."><input type="checkbox" checked={fresh} disabled={running} onChange={(e) => setFresh(e.target.checked)} /> Clean run</label>
         {running
-          ? <button className="btn" onClick={() => void stop()}>Stop after this step</button>
+          ? <button className="btn" onClick={() => void stop()}>Stop after current stage</button>
           : <button className="btn primary" onClick={() => void start()}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="M8 5.5v13l11-6.5z" /></svg>
-              {job && job.status !== 'idle' ? 'Run again' : 'Run everything'}</button>}
+              {job && job.status !== 'idle' ? 'Run again' : 'Start run'}</button>}
 
       </div>
       {err && <div className="banner bad">{err}</div>}
+      <p className="mut sm">A clean run clears earlier cases, drafts and rule results, then applies every rule again. Evidence already paid for stays on file and is never requested twice, so a rerun pays only for new entries: {sh.eff?.units ?? 0} of {sh.eff?.budget ?? 0} units are used on this token.</p>
       {job && job.status !== 'idle' && <>
         <ol className="run-stages">
           {stages.map((st) => <li key={st} className={state(st)}><span aria-hidden="true">{{ done: '✓', run: '', skip: '–', fail: '✕', todo: '' }[state(st)]}</span>{st}</li>)}
         </ol>
         <div className="run-stats" aria-live="polite">
-          <div><b>{lv?.units ?? 0}</b><span>units spent</span></div>
-          <div><b>{lv?.pbc_requests ?? 0}</b><span>document requests</span></div>
-          <div><b>{lv?.downloads ?? 0}</b><span>files downloaded</span></div>
-          <div><b>{lv?.llm_calls ?? 0}</b><span>Gemini calls</span></div>
-          <div><b>{(lv?.tokens ?? 0).toLocaleString()}</b><span>tokens · ${(lv?.cost_usd ?? 0).toFixed(3)}</span></div>
-          {job.summary?.proven != null && <div><b>{job.summary.proven}</b><span>proven · {job.summary.drafts} drafts</span></div>}
+          <div><b>{lv?.units ?? 0}</b><span>New units, this run</span></div>
+          <div><b>{Math.max(0, (sh.eff?.units ?? 0) - (running ? 0 : (lv?.units ?? 0)))}</b><span>{running ? 'Units used, this token' : 'Units used before this run'}</span></div>
+          <div><b>{lv?.pbc_requests ?? 0}</b><span>New evidence requests</span></div>
+          <div><b>{lv?.downloads ?? 0}</b><span>Files downloaded</span></div>
+          <div><b>{lv?.llm_calls ?? 0}</b><span>Model calls</span></div>
+          <div><b>{(lv?.tokens ?? 0).toLocaleString()}</b><span>Tokens · ${(lv?.cost_usd ?? 0).toFixed(3)}</span></div>
+          {job.summary?.proven != null && <div><b>{job.summary.proven}</b><span>Accusation-ready · {job.summary.drafts} drafts</span></div>}
         </div>
         <div className="joblog run-log" ref={logRef} role="log" aria-live="polite">
           {job.lines.map((l, i) => (
             <div key={i} className={`line ${l.level === 'error' ? 'err-line' : l.level === 'warn' ? 'warn-line' : ''}`}>
-              <span className="ts">{l.ts.slice(11, 19)}</span><span className="stg">{l.stage || 'run'}</span>{l.text}</div>))}
+              <span className="ts">{clock(l.ts)}</span><span className="stg">{l.stage || 'Run'}</span>{l.text}</div>))}
           {running && (lv?.recent ?? []).slice(0, 6).reverse().map((r, i) => (
-            <div key={`r${i}`} className="line live-line"><span className="ts">{r.ts}</span><span className="stg">{r.kind === 'api' ? 'challenge API' : 'Gemini'}</span>{r.text}</div>))}
+            <div key={`r${i}`} className="line live-line"><span className="ts">{r.ts}</span><span className="stg">{r.kind === 'api' ? 'Audit API' : 'Model'}</span>{r.text}</div>))}
           {running && <div className="line state">▍</div>}
         </div>
       </>}

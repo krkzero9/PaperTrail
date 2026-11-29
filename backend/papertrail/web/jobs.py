@@ -60,14 +60,14 @@ def _live(db: Database, dataset: str, since) -> dict:
 
 
 @router.post("/pipeline/{dataset}/run")
-def run(dataset: str, use_model: bool = True, spend: bool = True, confirm: bool = False,
+def run(dataset: str, use_model: bool = True, spend: bool = True, confirm: bool = False, fresh: bool = True,
         settings: Settings = Depends(settings_dep), db: Database = Depends(db_dep),
         user: str = Depends(require_reviewer)) -> dict:
     name = _ds(dataset)
     if spend and not confirm:
         raise HTTPException(400, "This run requests documents and spends metered units. Repeat with ?confirm=true.")
     try:
-        job = jobs.start(settings, db, name, use_model=use_model, spend=spend)
+        job = jobs.start(settings, db, name, use_model=use_model, spend=spend, fresh=fresh)
     except RuntimeError as e:
         raise HTTPException(409, str(e)) from e
     job.log(f"started by {user}: {'rules + Gemini' if use_model else 'rules only'}, "

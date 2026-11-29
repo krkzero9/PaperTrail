@@ -53,3 +53,26 @@ def test_stop_between_stages(monkeypatch):
     job.stop.set()
     _wait(job)
     assert job.status == "stopped"
+
+
+def test_fresh_reset_keeps_paid_documents_logs_and_sent_accusations(settings, db):
+    from papertrail.accuse.service import _ddl as accuse_ddl
+    from papertrail.db import APP_SCHEMA
+    from papertrail.finalrules.service import _ddl as rules_ddl
+    accuse_ddl(db); rules_ddl(db)
+    with db.write() as con:
+        con.execute(f"INSERT INTO {APP_SCHEMA}.documents (dataset, document_id) VALUES ('final', 'doc-1'), ('practice', 'doc-2')")
+        con.execute(f"INSERT INTO {APP_SCHEMA}.api_calls (dataset, method, endpoint, units, status) VALUES ('final', 'POST', '/api/final/pbc', 1, 200)")
+        for i, st in enumerate(("draft", "superseded", "submitted", "withdrawn")):
+            con.execute(f"""INSERT INTO {APP_SCHEMA}.accusation_drafts (draft_id, dataset, person_id, name, status)
+                            VALUES (?, 'final', ?, 'X', ?)""", [f"d{i}", f"p-{i}", st])
+        con.execute(f"INSERT INTO {APP_SCHEMA}.accusation_drafts (draft_id, dataset, person_id, name, status) VALUES ('dp', 'practice', 'p-9', 'Y', 'draft')")
+        con.execute(f"INSERT INTO {APP_SCHEMA}.ruleset_ready (dataset, person, person_id) VALUES ('final', 'X', 'p-0')")
+    out = jobs.reset_results(settings, db, "final")
+    assert out == {"drafts not sent": 2, "rule set ready list": 1}
+    with db.connect() as con:
+        assert con.execute(f"SELECT count(*) FROM {APP_SCHEMA}.documents").fetchone()[0] == 2            # paid documents stay
+        assert con.execute(f"SELECT coalesce(sum(units), 0) FROM {APP_SCHEMA}.api_calls").fetchone()[0] == 1   # units stay true
+        left = sorted(r[0] for r in con.execute(f"SELECT status FROM {APP_SCHEMA}.accusation_drafts WHERE dataset = 'final'").fetchall())
+        assert left == ["submitted", "withdrawn"]                                                        # history stays
+        assert con.execute(f"SELECT count(*) FROM {APP_SCHEMA}.accusation_drafts WHERE dataset = 'practice'").fetchone()[0] == 1
