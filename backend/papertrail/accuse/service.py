@@ -46,6 +46,21 @@ def _strong_signals(case: dict) -> list[dict]:
     return sorted(s, key=lambda x: -x["contribution"]) or sorted(case["signals"], key=lambda x: -x["contribution"])[:1]
 
 
+CLEARED_KINDS = {"explained", "contradiction"}
+EXCLUDED_REASON = re.compile(r"(?i)explains|contradicts|reimbursement|delegation|not a benefit|did not handle")
+
+
+def _cleared_signals(case: dict) -> list[dict]:
+    """Signals a document explained or contradicted: never cited as support (they are listed as excluded)."""
+    hit = {f["entry_id"] for f in case["findings"] if f["kind"] in CLEARED_KINDS and f.get("entry_id")}
+    return [s for s in case["signals"] if hit & set(s["entry_ids"])]
+
+
+def _support_signals(case: dict) -> list[dict]:
+    cleared = {id(s) for s in _cleared_signals(case)}
+    return [s for s in _strong_signals(case) if id(s) not in cleared]
+
+
 def _pick_evidence(db: Database, dataset: str, case: dict, max_entries: int = 25) -> tuple[list[str], list[str]]:
     """Entries: those the key findings point at, then the person's strongest signals. Documents: the ones
     behind key findings first, then other held documents for those entries. Only documents we received."""
@@ -53,21 +68,33 @@ def _pick_evidence(db: Database, dataset: str, case: dict, max_entries: int = 25
     key_idx = case["tier0"]["key_findings"] or [i for i, f in enumerate(findings) if f["strength"] == "strong"]
     entries: list[str] = []
     docs: list[str] = []
+    cleared_entries = {e for s in _cleared_signals(case) for e in s["entry_ids"]}
     for i in key_idx:
         f = findings[i]
-        if f.get("entry_id") and f["entry_id"] not in entries:
-            entries.append(f["entry_id"])
+        for e in [f.get("entry_id")] + list(f.get("related_entries") or []):
+            if e and e not in entries and e not in cleared_entries:
+                entries.append(e)
         if f.get("document_id") and f["document_id"] not in docs:
             docs.append(f["document_id"])
     # then the entries of the signals that make the case (same entries as the key findings first)
     key_entries = set(entries)
-    sigs = [s for s in _strong_signals(case)]
+    sigs = _support_signals(case)
     sigs.sort(key=lambda s: (not (set(s["entry_ids"]) & key_entries), -s["contribution"]))
     for s in sigs:
         for e in s["entry_ids"][:max_entries]:
             if e not in entries:
                 entries.append(e)
-    entries = entries[:max_entries]
+    linked = set(key_entries) | {e for i in key_idx for e in (findings[i].get("related_entries") or [])}
+    with db.connect() as con:      # only real ledger entries can be cited (bank refs, PO numbers are not entries)
+        has_ledger = con.execute("SELECT count(*) FROM information_schema.tables WHERE table_schema = ? AND table_name = '_entries'",
+                                 [dataset]).fetchone()[0]
+        rows = con.execute(f"SELECT entry_id, preparer_id, approver_id FROM {dataset}._entries WHERE list_contains(?, entry_id)",
+                           [entries]).fetchall() if entries and has_ledger else [(e, None, None) for e in entries]
+    pid = case["person_id"]
+    # a rule hit groups entries by payee/party, not by person: cite only entries this person prepared or approved,
+    # plus entries their documented scheme links to (key findings, payments to an account they redirected)
+    ok = {e for e, prep, appr in rows if not has_ledger or pid in (prep, appr) or e in linked}
+    entries = [e for e in entries if e in ok][:max_entries]
     with db.connect() as con:
         held = {r[0]: r[1] for r in con.execute(
             f"SELECT document_id, transaction_ids FROM {APP_SCHEMA}.documents WHERE dataset = ? AND verified",
@@ -76,7 +103,7 @@ def _pick_evidence(db: Database, dataset: str, case: dict, max_entries: int = 25
     for d, tids in held.items():          # supporting documents for the cited entries, most specific first
         if len(docs) >= MAX_DOCS:
             break
-        if d not in docs and set(tids) & set(entries[:5]):
+        if d not in docs and set(tids) & set(entries[:5]) and not set(tids) <= cleared_entries:
             docs.append(d)
     return entries, docs[:MAX_DOCS]
 
@@ -85,16 +112,32 @@ def template_reasoning(case: dict, entries: list[str], docs: list[str]) -> str:
     """Deterministic reasoning (tier 0): used when no model is available, and as the model's fallback."""
     f = case["findings"]
     key = [f[i] for i in case["tier0"]["key_findings"]][:5]
-    sig = _strong_signals(case)[:3]
+    sig = _support_signals(case)[:3]
+    cleared = _cleared_signals(case)
+    reasons = case["tier0"]["reasons"]
+    why = [r for r in reasons if not EXCLUDED_REASON.search(r)]
+    excluded = [r for r in reasons if EXCLUDED_REASON.search(r)]
     parts = [f"{case['name']} ({case['title']}) knowingly took part in the irregular entries cited."]
-    parts.append("What happened: " + " ".join(s["explanation"].rstrip(".") + "." for s in sig))
-    if key:
-        parts.append("Documents: " + " ".join(f"{k['text'].rstrip('.')} [entry {k['entry_id']}]." for k in key))
-    parts.append("Why knowing: " + "; ".join(case["tier0"]["reasons"]) + ".")
-    cleared = case.get("cleared_nearby") or []
-    if cleared:
-        names = ", ".join(c.get("name", "") for c in cleared[:4] if c.get("name"))
-        parts.append(f"Not responsible: {names}: " + "; ".join(c.get("reason", "") for c in cleared[:4] if c.get("reason")) + ".")
+    doc_led = not sig or any(k["kind"] in ("redirected_payee",) for k in key)
+    if key and doc_led:        # the documents carry the case: lead with them
+        parts.append("What happened: " + " ".join(
+            f"{k['text'].rstrip('.')} [entry {k['entry_id']}" + (
+                f"; payments to that account: {', '.join(r)}" if (r := [e for e in k.get('related_entries') or [] if e in entries][:4])
+                else "") + "]." for k in key))
+        if sig:
+            parts.append("Ledger signals: " + " ".join(s["explanation"].rstrip(".") + "." for s in sig))
+    else:
+        parts.append("What happened: " + " ".join(s["explanation"].rstrip(".") + "." for s in sig))
+        if key:
+            parts.append("Documents: " + " ".join(f"{k['text'].rstrip('.')} [entry {k['entry_id']}]." for k in key))
+    parts.append("Why knowing: " + "; ".join(why) + ".")
+    if cleared or excluded:
+        parts.append("Considered and excluded (not part of this accusation): " + "; ".join(
+            [s["explanation"].rstrip(".") for s in cleared[:2]] + excluded[:2]) + ".")
+    nearby = case.get("cleared_nearby") or []
+    if nearby:
+        names = ", ".join(c.get("name", "") for c in nearby[:4] if c.get("name"))
+        parts.append(f"Not responsible: {names}: " + "; ".join(c.get("reason", "") for c in nearby[:4] if c.get("reason")) + ".")
     parts.append(f"Cited: {len(entries)} entries, {len(docs)} documents.")
     return _fit(" ".join(parts))
 
@@ -134,7 +177,7 @@ def create_draft(settings: Settings, db: Database, dataset: str, person_id: str,
         try:
             m = model or GeminiModel(settings, db, dataset)
             ev = {"person": f"{case['name']} ({case['title']})", "verdict_reasons": case["tier0"]["reasons"],
-                  "signals": [s["explanation"][:220] for s in _strong_signals(case)[:4]],
+                  "signals": [s["explanation"][:220] for s in _support_signals(case)[:4]],
                   "key_findings": [case["findings"][i]["text"][:220] for i in case["tier0"]["key_findings"][:6]],
                   "entries_cited": entries[:10], "documents_cited": len(docs),
                   "others_on_entries": [f"{c.get('name', '')} ({c.get('title', '')}): {c.get('reason', '')}"[:200]
@@ -144,13 +187,17 @@ def create_draft(settings: Settings, db: Database, dataset: str, person_id: str,
             reasoning, source = _fit(r.data["reasoning"]), f"{r.model} (tier 3)"
         except (ModelUnavailable, KeyError) as e:
             log.info("reasoning model unavailable, using template: %s", e)
-    rules = sorted({s["rule_id"] for s in _strong_signals(case)})
+    rules = sorted({s["rule_id"] for s in _support_signals(case)} | {f["kind"] for f in case["findings"] if f["kind"] in ("redirected_payee", "purchase_sod")})
     draft_id = "draft-" + hashlib.sha256(f"{dataset}|{person_id}|{','.join(entries)}|{','.join(docs)}".encode()).hexdigest()[:12]
     with db.write() as con:
         existing = con.execute(f"SELECT status FROM {APP_SCHEMA}.accusation_drafts WHERE draft_id = ?", [draft_id]).fetchone()
         if existing and existing[0] in ("submitted", "withdrawn"):
             raise AccuseError(f"this exact accusation was already {existing[0]} ({draft_id})")
         con.execute(f"DELETE FROM {APP_SCHEMA}.accusation_drafts WHERE draft_id = ?", [draft_id])
+        # a rebuilt draft replaces older OPEN drafts for the same person (submitted ones are history, kept)
+        con.execute(f"""UPDATE {APP_SCHEMA}.accusation_drafts SET status = 'superseded'
+                        WHERE dataset = ? AND person_id = ? AND status = 'draft' AND draft_id <> ?""",
+                    [dataset, person_id, draft_id])
         con.execute(f"""INSERT INTO {APP_SCHEMA}.accusation_drafts (draft_id, dataset, person_id, name, employee_id,
                         transaction_ids, document_ids, reasoning, reasoning_source, verdict, confidence, rules, status)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft')""",

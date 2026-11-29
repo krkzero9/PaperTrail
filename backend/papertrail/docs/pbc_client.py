@@ -68,11 +68,23 @@ def idempotency_key(dataset: str, body: dict) -> str:
     return "pt-" + hashlib.sha256(f"{dataset}|{canon}".encode()).hexdigest()[:60]
 
 
-def units_spent(db: Database, dataset: str) -> int:
-    """Units our own successful PBC calls cost (logged locally)."""
+def token_fingerprint(settings) -> str:
+    """First 8 hex chars of sha256(AUDIT_TOKEN): tells tokens apart in the log without storing the secret."""
+    tok = settings.secrets.audit_token.get_secret_value()
+    return hashlib.sha256(tok.encode()).hexdigest()[:8] if tok else ""
+
+
+def units_spent(db: Database, dataset: str, token_fp: str | None = None) -> int:
+    """Units our own successful PBC calls cost (logged locally), for the CURRENT token when token_fp is given:
+    a new token is a new meter, calls made with an earlier token must not eat its budget."""
+    q = f"""SELECT coalesce(sum(units), 0) FROM {APP_SCHEMA}.api_calls
+            WHERE dataset = ? AND endpoint LIKE '%/pbc' AND status = 200"""
+    args = [dataset]
+    if token_fp:
+        q += " AND token_fp = ?"
+        args.append(token_fp)
     with db.connect() as con:
-        return con.execute(f"""SELECT coalesce(sum(units), 0) FROM {APP_SCHEMA}.api_calls
-                               WHERE dataset = ? AND endpoint LIKE '%/pbc' AND status = 200""", [dataset]).fetchone()[0]
+        return con.execute(q, args).fetchone()[0]
 
 
 @dataclass
@@ -113,7 +125,7 @@ class PbcClient:
         return self.settings.pbc.budget_scope.get(self.dataset, "team")   # unknown dataset: strict
 
     def check_budget(self, n_ids: int, server_units: int | None = None) -> None:
-        own = units_spent(self.db, self.dataset)
+        own = units_spent(self.db, self.dataset, token_fingerprint(self.settings))
         spent = own if self.scope() == "own" else max(own, server_units or 0)
         if spent + n_ids > self.budget():
             who = "by PaperTrail" if self.scope() == "own" else "by the team (server count)"
@@ -142,7 +154,7 @@ class PbcClient:
                             err = json.dumps(resp.json())[:500]
                         except ValueError:
                             err = resp.text[:200]
-                    record_api_call(self.db, ApiCall(
+                    record_api_call(self.db, ApiCall(token_fp=token_fingerprint(self.settings), 
                         dataset=self.dataset, method=method, endpoint=path, status=status,
                         duration_ms=int((time.monotonic() - t0) * 1000), transaction_ids=ids or [],
                         units=units_on_200 if status == 200 else 0, bytes=nbytes, idempotency_key=key or "", error=err))

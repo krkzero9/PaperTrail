@@ -22,6 +22,7 @@ class ApiCall:
     bytes: int = 0
     idempotency_key: str = ""
     error: str = ""
+    token_fp: str = ""
 
 
 def record_api_call(db: Database, call: ApiCall) -> None:
@@ -34,9 +35,9 @@ def record_api_call(db: Database, call: ApiCall) -> None:
         with db.write() as con:
             con.execute(
                 f"INSERT INTO {APP_SCHEMA}.api_calls (dataset, method, endpoint, transaction_ids, units, status, "
-                "bytes, duration_ms, idempotency_key, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "bytes, duration_ms, idempotency_key, error, token_fp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [call.dataset, call.method, call.endpoint, call.transaction_ids, call.units, call.status,
-                 call.bytes, call.duration_ms, call.idempotency_key, call.error],
+                 call.bytes, call.duration_ms, call.idempotency_key, call.error, call.token_fp or None],
             )
     except Exception as e:  # logging must never break the call itself
         log.warning("Could not write api_calls row: %s", e)

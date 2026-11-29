@@ -48,6 +48,9 @@ def run(dataset: str) -> dict:
     prof = _step("profile", t, lambda: get_profile(s, db, dataset))
     scr = _step("screening", t, lambda: run_screening(s, db, dataset))
     sus = _step("scoring", t, lambda: compute_suspects(s, db, dataset))
+    if s.llm.triage.enabled:
+        from papertrail.llm.triage import run_triage
+        _step("triage (SQL + Gemini, 0 units)", t, lambda: run_triage(s, db, dataset))
     plan = _step("document plan (DRY RUN, 0 units)", t, lambda: make_plan(s, db, dataset))
     p = asdict(prof)
     roles = {r: f"{v['column']} ({v['confidence']})" for r, v in (p.get("roles") or {}).items() if v}
@@ -71,11 +74,20 @@ def investigate(dataset: str, use_model: bool) -> dict:
     s = get_settings()
     db = Database(s.duckdb_path)
     t: dict[str, float] = {}
-    ext = _step("read documents (tier 0 code, tier 1 for scans)", t, lambda: extract_all(s, db, dataset))
+    ext = _step("read documents (tier 0 code, tier 1 for scans)", t, lambda: extract_all(s, db, dataset, use_model=use_model))
+    aud = None
+    if s.llm.extract_audit.enabled:
+        from papertrail.llm.extract_audit import run_audit
+        aud = _step("extraction audit (coverage free; 1 tier-1 spot check per type)", t,
+                    lambda: run_audit(s, db, dataset, use_model=use_model))
     cases = _step("cases + judge", t, lambda: build_cases(s, db, dataset, use_model=use_model))
     drafts = _step("accusation drafts (nothing is sent)", t, lambda: draft_all(s, db, dataset, use_model=use_model))
     tok = token_totals(db, dataset)
-    print(json.dumps({"extraction": ext, "verdicts": {v: [c["name"] for c in cases if c["verdict"] == v]
+    audit = None if not aud else {"types": aud["types"], "model_reads": aud["model_reads"], "filled": len(aud["filled"]),
+                                  "weak_types": {k: v["agreement"] for k, v in aud["spot_checks"].items()
+                                                 if v["agreement"] < s.llm.extract_audit.min_agreement},
+                                  "low_coverage": len(aud["low_coverage"])}
+    print(json.dumps({"extraction": ext, "extraction_audit": audit, "verdicts": {v: [c["name"] for c in cases if c["verdict"] == v]
                                                       for v in ("knowing", "unclear", "innocent")},
                       "drafts": [{"name": d.get("name"), "confidence": d.get("confidence"), "error": d.get("error")}
                                  for d in drafts],

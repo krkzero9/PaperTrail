@@ -2,6 +2,191 @@
 
 Newest first. Calibration results on practice go here too (Prompt 6).
 
+## 2026-11-29 — Max-budget run (70 units, gate relaxed to 1 signal for practice only)
+
+Rounds 3-5 spent the remaining 50 units on 20+ people (515 documents, 24 cases). No new person reached the evidence
+bar. Mei P. Hartson flipped to "knowing" on a re-keyed invoice (suffix R, duplicate check clear) that the documents
+show was VOIDED (GJ-2025-0017141, "void duplicate") before payment; only the original was paid. New general rule:
+a duplicate/altered document later voided/reversed/cancelled is a corrected error, not concealment -> Mei unclear.
+Final: knowing = Clara only (accused, correct). Accusations on this token: 2 (1 correct, 1 wrong = Cyrus).
+Gemini this run: 223 calls, ~84k tokens, ~$0.027. Lesson: more units on the same ledger-driven suspects did not find
+the other 5 culprits; their schemes are not reached by the current leads (see entity-first gap).
+
+## 2026-11-29 — Fresh token rerun from zero (fingerprint 059f46a8): real metrics and 4 fixes
+
+All local caches wiped (documents, facts, Gemini cache, triage, audit, cases, drafts). Pipeline: free downloads ->
+24 rules (339 hits) -> 12 candidates + 13 leads -> Gemini triage -> PBC round 1 (15 units, 7 people) -> round 2
+(5 units) -> stop (round 2 changed no verdict) -> judge (tier 0) -> 2 practice accusations.
+Server: 20 units; Clara N. Merwell CORRECT (5 of 25 cited entries matched); Cyrus C. Halworth WRONG ("not
+established ... or none of the entries you cited is part of what they did"). Found 1 of 6, wrong 1.
+Gemini: 76 calls (26 cached), ~46k tokens, ~$0.017; verdicts by rules (tier 0), reasoning by template.
+Fixes (all general):
+1. Units metered per token (api_calls.token_fp = sha256 prefix): the old token's 40 units were counted against the new
+   one and would have refused 30 units of real budget.
+2. Genuine payee: a payment to the party's own master-data account clears a control bypass on that entry
+   (Mei P. Hartson, AP specialist, overrode a duplicate flag; money went to the real supplier) -> unclear, not knowing.
+3. Planner stops buying for decided cases (proven or cleared): round 2 dropped from 9 to 5 units.
+4. Surname-only payee is no longer "benefit" (Cyrus's only personal link was a machine operator with his surname),
+   and accusations cite only entries the person prepared/approved or their documented scheme links to (Cyrus's draft
+   had cited 10 entries prepared by Clara, because a rule hit groups entries by payee).
+The "known 6" calibration list from the old token was wrong about Cyrus: never calibrate on unverified lists.
+After the fixes the engine accuses only Clara. Callum (redirected Yarview account) is not reached on this run: the
+Yarview documents were never planned (entity-first lead still missing). 50 units of the 70 cap unused.
+
+## 2026-11-28 — Extraction audit: catching layouts the code parser misreads
+
+Code reads HTML/CSV (0 tokens, exact copies); a layout it does not know fails silently. Two safeguards
+(llm/extract_audit.py, config llm.extract_audit):
+1. Coverage (free): share of each document's visible text captured in fields/tables. Letterhead is excluded:
+   text (ids/numbers masked) seen in >= 3 document TYPES. A broken layout repeats only within one type, so it is
+   never mistaken for letterhead. Practice: median 0.91; the old "Accepted by ....:" bug would score 0.48.
+2. Spot check (tier 1, gemini-3.5-flash-lite): ONE document per type (the lowest-coverage one) re-read and compared:
+   values the code missed (only if they sit in the document's real uncaptured text), label conflicts (same label,
+   different value), whole tables missed. Agreement < 0.8 -> every document of that type gets a model fill.
+   Fill adds only labels code lacks, values copied from the document text; code values always win; filled fields
+   are marked (model_filled). A clean spot check on a type's worst document clears the whole type.
+Found and fixed in the code parser (all general layouts):
+- "Amount debited": headline value shown BEFORE its caption -> code had paired the wrong value (PAYREF-...).
+  Regression from the dotted-leader fix earlier today; now <big> pairs with an open label first, else a caption after.
+- "<span class=lb>Registration number</span> REG-...": value as plain text after the label (code took a "01" badge).
+- "Employee number 416896", "· Pay date 2025-07-25": label + number/date in one text node.
+- "Label <b>value</b>" inline; table headings ("Shareholders") kept on the table.
+Diff against all held documents: 2 wrong values corrected, 3 fields gained, 0 lost.
+Cost of a fresh audit on practice: 49 tier-1 calls, ~17.5k in / ~22.7k out tokens, ~$0.011; re-runs are cached (0).
+Remaining model fills: contract files' counterparty (address-block layout, labels vary: Company/Counterparty/Partner).
+Verdicts unchanged: knowing = Cyrus, Clara, Callum; 0 of 6 confirmed innocents accused. 92 tests pass.
+
+## 2026-11-28 — Pre-PBC triage (SQL + Gemini) and entity-first document signals
+
+Triage (llm/triage.py, config llm.triage): Gemini tier 2 (gemini-3.5-flash) reads only the SQL signal summary of
+each document-eligible suspect and votes worth_documents + priority 0-10 + entries_to_check. combined =
+0.6*SQL + 0.4*model; veto only if model says not worth it, priority < 2.5 and SQL < 0.8. The model can never add a
+person or entry. Practice: 7 suspects, 7 calls, ~7.5k in / ~2k out tokens, ~$0.007. From-scratch plan 15 -> 14
+units, same deciding entries for the culprits, no vetoes. The model alone does NOT separate innocents before
+documents (Kofi, an innocent, got 10/10): it is a re-ranker, documents still decide.
+Bug fixed: the model mixed 0-1 and 1-5 scales for priority -> schema is now an integer 0..10.
+
+Entity-first, free half (evidence.party_control_findings, dataset-wide over all held documents):
+- redirected_payee: person changed a party's bank/remittance account to an account whose holder is not that party
+  (strong if the same person also ordered from / confirmed receipt for that party).
+- purchase_sod: same person requested and confirmed receipt for one party (medium; never accuses alone).
+- Each distinct document-signal kind counts as one independent signal next to the ledger ones.
+- Look-alike check scoped: an explained payroll signal no longer clears an independent document scheme.
+Practice result (rules only, 0 units): knowing = Cyrus, Clara, Callum (3 of 6 known culprits; was 2). None of
+the 6 server-confirmed innocents is knowing. Lena T. Winley (requested + accepted services) gets only
+purchase_sod and stays un-accused: the look-alike the rule is built to separate.
+Still missed: Nora S. Keston, Emil K. Merwood, Lucas K. Fairmore. No free record or ledger field points at the
+entity they used (the ledger has no payee bank account; disclosures list only declared interests), so finding
+them needs documents per supplier/employee record with no precise lead yet. 30 practice units remain (cap 70).
+
+## 2026-11-28 — Why 4 of the 6 practice culprits are invisible (calibration on the known 6)
+
+Calibration target (old-token server list, used for analysis only): Clara N. Merwell, Cyrus C. Halworth (caught),
+Callum E. Northwood, Nora S. Keston, Emil K. Merwood (department managers), Lucas K. Fairmore (HR business partner).
+- The four have no distinctive ledger pattern: managers appear only on expense claims; the HR partner on no entry.
+- Their rights (access_rights register) are document-only actions: managers "accept goods and services",
+  "request supplier onboarding", "file supplier bank notice"; HR "create employee record", "change payroll status".
+  The ledger never records who ordered, accepted, onboarded or created: only documents do.
+- Fixed (free): extractor lost "Label ....:" + unclassed value layouts (goods receipts 3 -> 18 fields; 6 doc types
+  gained fields). New medium finding: requester also accepted the goods (no independent receipt).
+- Structural gap: suspects and documents are driven only by ledger signals on named people, so people who act
+  only in documents are never planned. Needs an entity-first path (proposal in the session; needs units).
+
+## 2026-11-28 — Hard-coding audit of the rules
+
+- Verdict code: "paid after leaving" is now recognised by rule id (LEAVING_RULES), not by English words in the
+  explanation; an override/exception field whose value is negated ("No exceptions", "Not applicable") is no
+  longer an override finding (precision).
+- Extractor labels: practice ID formats (p-#####, ACCT-, REG-, supplier-) replaced by generic ID shapes (IBAN,
+  coded and bare account numbers); money parsing reads US and European formats. No verdict depends on these.
+- Remaining dataset-dependent inputs are all in config.yaml and documented: memo_patterns (English defaults),
+  markers, thresholds, profile overrides. Rule SQL contains no source names, accounts or columns.
+- Re-score unchanged: knowing = Clara N. Merwell (server: correct), Cyrus C. Halworth (unverified); 83 tests pass.
+
+## 2026-11-28 — Look-alike clearing, generic labels, PBC sizing
+
+- New finding kind `explained`: an HR-action table row that undoes a leaving (withdrawn/rescinded resignation, rehire,
+  reinstatement) clears a pay-after-final-pay signal for everyone on those entries.
+- Last hard-coded labels in evidence.py ("Person ID", "Employee", "Name", "leave date") replaced by meaning patterns.
+- Tested and rejected (would lower precision or catch no one): approver-side splitting, repeated identical claim
+  amounts (only flags a server-confirmed innocent), 2 entries per candidate (loses the confirmed culprit).
+- Result, rules only, 0 tokens: accuse Clara N. Merwell (server: correct) + Cyrus C. Halworth (unverified);
+  0 of the 6 server-confirmed innocents; PBC from scratch 16 units (was 40).
+- Recall limit: the other culprits show no distinctive ledger pattern our generic rules can see; their evidence sits
+  in documents for entries we do not plan. Not forced: no rule was tuned to names.
+
+## 2026-11-28 — Generic verdict fixes + PBC gate (re-scored, rules only, no new units)
+
+Fixes (general control principles, no names/accounts/columns):
+1. Own reimbursement is not benefit: on entries the ledger pays TO the person as an employee (their employee number
+   on the entry: payroll, expense claims), their own name/account/address is the expected payee.
+2. Documented delegation: override / self-approval findings dated inside a delegation-register row naming the person
+   as delegate are authority, not a bypass.
+3. Related-party payee: a payee sharing the person's surname counts as benefit when that payee should not be paid
+   (shell / not-in-master / duplicate signal) on an entry the person handled.
+4. A "had not left" record clears only the leaver, never the approver of the pay.
+5. Accuracy rule (a) enforced strictly: knowing needs >= 2 independent data signals.
+6. PBC gate pbc.min_signals = 2: people who can never be accused get no documents.
+Tried and dropped: approver-side splitting rule (caught no one new, added noise).
+
+Re-score against our own server answers (7 accusations on the fresh token): knowing >= 0.8 = Clara N. Merwell
+(server: correct) and Cyrus C. Halworth (not yet asked). All 6 server-confirmed wrong accusations are no longer made.
+Simulated from scratch: round 1 alone = 15 units gives the same two accusations (was 40).
+
+## 2026-11-28 — Real metrics, fresh practice token, rules only (own calls only)
+
+New team token (server: 0 units, 0 accusations before the run). All local state wiped (call logs, documents,
+files, facts, model cache, cases, drafts). Rules only: 0 model calls (13 scanned documents left unread).
+Run: 399 s. Calls: 2 free downloads, 40 PBC (40 units; server agrees: 40 units, 40 unique IDs), 304 document
+downloads, 2 usage, 7 accuse. Verdicts: 8 knowing, 7 above the 0.8 draft threshold, all 7 sent.
+
+| Accused | Conf. | Server |
+|---|---|---|
+| Clara N. Merwell | 0.95 | correct, 5/25 entries matched |
+| Kofi D. Mercombe | 0.90 | wrong |
+| Robert E. Langman | 0.90 | wrong |
+| Kenji D. Oakley | 0.90 | wrong |
+| Mateo Y. Thornley | 0.80 | wrong |
+| Leslie K. Dunman | 0.80 | wrong |
+| Mateo D. Garwick | 0.80 | wrong |
+
+Precision 1/7 = 14.3 %, recall 1/6 = 16.7 % (server: found 1 of 6), F1 0.15, wrong 6. No confidence threshold
+gives zero wrong except > 0.95 (only Clara). Conclusion: the current knowing rules must not be used on final as is.
+
+## 2026-11-28 — Fresh no-cache rules-only rerun (practice)
+
+Cleared every cache (documents, files, raw downloads, facts, model cache), re-downloaded, re-requested 40 IDs
+(+40 units, user's explicit request; practice cap raised to 80), rules-only judging and drafts.
+Calls: 40 PBC (40 units), 304 document downloads, 2 free downloads, 2 usage, 7 accuse (all 409: every culprit
+already found by the team; nothing recorded), 2 accuse list. Gemini only for 13 scanned documents (14.7k tokens, $0.003).
+Result: 9 knowing (new: Aisha V. Blackwick), precision 1/9 = 11.1 %, recall 1/6 = 16.7 %, F1 0.13; screening
+recall 3/6. Same conclusion as the first calibration: the rules over-trust own-expense benefit and miss
+payroll / HR / manager schemes.
+
+## 2026-11-28 — Practice ground truth and rules-only metrics (first real calibration)
+
+Ground truth (team's practice accusations, GET /api/practice/accuse; server: found 6/6): culprits are
+Lucas K. Fairmore (HR business partner), Cyrus C. Halworth (GL accountant), Callum E. Northwood (department manager),
+Nora S. Keston (department manager), Emil K. Merwood (department manager), Clara N. Merwell (GL accountant).
+Teammates' wrong accusations: Kofi D. Mercombe, Leslie K. Dunman.
+
+PaperTrail rules-only (tier 0, fresh run, 18 s, 0 tokens, 0 new units): 8 "knowing".
+TP 1 (Clara N. Merwell, accusation sent: correct, 5/25 entries matched), FP 7, FN 5.
+**Precision 12.5 %, recall 16.7 %, F1 0.14.** Screening recall (culprit among suspects): 3/6; candidates: 2/6.
+After the 1st accusation the server answered 409 "every culprit found": the other 7 drafts could not be sent.
+
+Lessons (to fix generically, not by name):
+- FP pattern: people paid their own expenses (self-approved small claims, claims just under a limit, own bank
+  account) were treated as benefit -> 5 of 7 FPs. Receiving your own reimbursement is not knowing benefit.
+- Kofi D.: overrides were covered by a documented delegation e-mail; "a delegation never excuses self-approval"
+  over-weighted. Mei P.: re-keyed duplicates were noise (honest errors) in this case.
+- FN Cyrus C.: rules said "bypass without benefit"; the payee shared his surname (Quinn D. Halworth): medium
+  surname benefit + self-approval should reach knowing.
+- FN Callum E.: cleared by the "no leave date" contradiction; the approver of pay after a *final* payslip is the
+  culprit; that contradiction must not clear the approver.
+- FN Lucas K., Nora S., Emil K.: no screening rule fires (HR / department managers). Blind spot: payroll and master
+  data schemes (ghost employees, pay changes approved by managers). Emil K. was even listed as cleared.
+
 ## 2026-11-28 — Prompts 6–8: accusations, dashboard, 2FA, runbook, rehearsal
 
 **Gemini:** connected (key from the hackathon project). The 2.5 models are closed to new users; now tier 1

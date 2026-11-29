@@ -18,7 +18,7 @@ from pathlib import Path
 
 from papertrail.config import Settings, require_dataset
 from papertrail.db import APP_SCHEMA, Database
-from papertrail.docs.pbc_client import BudgetExceeded, PbcClient, PbcError, units_spent
+from papertrail.docs.pbc_client import BudgetExceeded, PbcClient, PbcError, token_fingerprint, units_spent
 from papertrail.scoring.service import compute_suspects
 
 log = logging.getLogger(__name__)
@@ -61,13 +61,31 @@ def requested_ids(db: Database, dataset: str) -> set[str]:
                                           [dataset]).fetchall()}
 
 
+def _decided(db: Database, dataset: str) -> dict[str, str]:
+    """People whose verdict more documents cannot change: knowing with every required check met, or innocent."""
+    out: dict[str, str] = {}
+    try:
+        with db.connect() as con:
+            rows = con.execute(f"SELECT person_id, verdict, payload_json FROM {APP_SCHEMA}.cases WHERE dataset = ?",
+                               [dataset]).fetchall()
+    except Exception:
+        return out
+    for pid, verdict, pj in rows:
+        checks = (json.loads(pj).get("tier0") or {}).get("checks") or []
+        if verdict == "knowing" and checks and all(c["ok"] for c in checks if c.get("required")):
+            out[pid] = "already proven (every required check met): more documents cannot change the verdict"
+        elif verdict == "innocent":
+            out[pid] = "cleared by documents: more documents cannot change the verdict"
+    return out
+
+
 def make_plan(settings: Settings, db: Database, dataset: str, max_units: int | None = None,
               people: list[str] | None = None) -> Plan:
     require_dataset(dataset)
     cfg = settings.pbc
     res = compute_suspects(settings, db, dataset)
     have = requested_ids(db, dataset)
-    spent = units_spent(db, dataset)
+    spent = units_spent(db, dataset, token_fingerprint(settings))
     budget = int(cfg.budgets.get(dataset, cfg.default_budget))
     cap = budget - spent if max_units is None else min(max_units, budget - spent)
 
@@ -79,14 +97,35 @@ def make_plan(settings: Settings, db: Database, dataset: str, max_units: int | N
                 for e in sig["entry_ids"]:
                     owners[e].add(s["person_id"])
 
+    # pre-PBC triage (llm/triage.py): model vote on each person; without a stored vote the SQL score decides
+    from papertrail.llm.triage import load_triage
+    tri = load_triage(db, dataset) if settings.llm.triage.enabled else {}
+    order = sorted(res.suspects, key=lambda x: -(tri.get(x["person_id"], {}).get("combined", x["score"])))
+    decided = _decided(db, dataset)
+
     chosen: list[str] = []
     out, skipped = [], []
-    for s in res.suspects:
+    for s in order:
         pid = s["person_id"]
         if people and pid not in people:
             continue
+        if s["independent_signals"] < cfg.min_signals:
+            skipped.append({"person_id": pid, "name": s["name"],
+                            "reason": f"{s['independent_signals']} independent signal(s) < {cfg.min_signals}: cannot be accused, "
+                                      "documents would not change the decision"})
+            continue
         if s["status"] == "lead" and s["score"] < cfg.lead_min_score:
             skipped.append({"person_id": pid, "name": s["name"], "reason": f"lead with score {s['score']} < {cfg.lead_min_score}"})
+            continue
+        if pid in decided:
+            skipped.append({"person_id": pid, "name": s["name"], "reason": decided[pid]})
+            continue
+        t = tri.get(pid)
+        if t and t.get("vetoed"):
+            o = t.get("output") or {}
+            skipped.append({"person_id": pid, "name": s["name"],
+                            "reason": f"triage veto ({t.get('model')}): priority {o.get('priority')}, SQL score {s['score']}. "
+                                      f"Likely innocent: {(o.get('innocent_explanation') or o.get('reason') or '')[:200]}"})
             continue
         k = cfg.entries_per_candidate if s["status"] == "candidate" else cfg.entries_per_lead
         voi: dict[str, PlannedEntry] = {}
@@ -109,6 +148,10 @@ def make_plan(settings: Settings, db: Database, dataset: str, max_units: int | N
                 pe = voi.setdefault(e, PlannedEntry(e, 0.0, []))
                 pe.voi += 1.0
                 pe.why.append(f"benefit: {b['type']} (documents show who received the money)")
+        for e in ((t or {}).get("output") or {}).get("entries_to_check", []):
+            if e in voi:
+                voi[e].voi += settings.llm.triage.entry_bonus
+                voi[e].why.append("triage: model picked this entry to settle the case")
         for e, pe in voi.items():
             others = sorted(owners.get(e, set()) - {pid})
             if others:
@@ -150,6 +193,9 @@ def make_plan(settings: Settings, db: Database, dataset: str, max_units: int | N
         chosen += new_ids
         out.append({"rank": s["rank"], "person_id": pid, "name": s["name"], "title": s["title"], "status": s["status"],
                     "score": s["score"], "new_units": len(new_ids),
+                    "triage": None if not t else {"model": t.get("model"), "combined": t.get("combined"),
+                                                  "priority": t.get("priority"), "worth": t.get("worth"),
+                                                  "reason": ((t.get("output") or {}).get("reason") or "")[:300]},
                     "entries": [{k2: v for k2, v in asdict(p).items() if not k2.startswith("_")} for p in picks]})
 
     ids = sorted(set(chosen))
@@ -260,7 +306,7 @@ def execute_plan(settings: Settings, db: Database, dataset: str, plan_id: str, c
             result["requested"] += batch
         if settings.pbc.download_documents:
             result["downloads"] = download_missing(settings, db, dataset, pbc)
-        result["units_spent_total"] = units_spent(db, dataset)
+        result["units_spent_total"] = units_spent(db, dataset, token_fingerprint(settings))
     finally:
         if client is None:
             pbc.close()
@@ -281,3 +327,54 @@ def list_documents(db: Database, dataset: str, transaction_id: str | None = None
         rows = con.execute(q + " ORDER BY document_id", args).fetchall()
     return [{"document_id": r[0], "transaction_ids": r[1], "filename": r[2], "content_type": r[3], "bytes": r[4],
              "sha256": r[5], "verified": r[6], "downloaded": r[7]} for r in rows]
+
+
+def entity_sweep_plan(settings: Settings, db: Database, dataset: str, max_units: int | None = None) -> Plan:
+    """Entity-first (DRY RUN): one payment per paid party we hold no documents for.
+
+    Some schemes live only in documents (a supplier's bank account redirected, a fictitious supplier onboarded by
+    the person who also orders from it). The ledger names only the clerks who processed the payment, so person-driven
+    plans never reach them. A payment's documents show the beneficiary account and its holder, the party's bank-change
+    notices and who onboarded it: evidence.party_control_findings turns that into findings about the controller.
+    The largest payment per party is chosen (most money at stake). Parties already covered by held documents are skipped.
+    """
+    require_dataset(dataset)
+    cash = settings.screening.cash_account_pattern
+    have = requested_ids(db, dataset)
+    spent = units_spent(db, dataset, token_fingerprint(settings))
+    budget = int(settings.pbc.budgets.get(dataset, settings.pbc.default_budget))
+    cap = budget - spent if max_units is None else min(max_units, budget - spent)
+    E = f"{dataset}._entries"
+    with db.connect() as con:
+        held_parties = {r[0] for r in con.execute(f"""
+            SELECT DISTINCT e.cp_norm FROM {E} e JOIN {APP_SCHEMA}.documents d
+              ON d.dataset = ? AND list_contains(d.transaction_ids, e.entry_id) WHERE e.cp_norm <> ''""", [dataset]).fetchall()}
+        rows = con.execute(f"""
+            SELECT cp_norm, arg_max(entry_id, amount), max(amount), count(*), any_value(counterparty)
+            FROM {E}
+            WHERE invoice_no IS NOT NULL AND cp_norm <> ''
+              AND len(list_filter(coalesce(credit_accounts, []), lambda a: regexp_matches(a, ?))) > 0
+            GROUP BY 1 ORDER BY 3 DESC""", [cash]).fetchall()
+    picks, skipped = [], []
+    for cp, entry, amount, n, party in rows:
+        if cp in held_parties or entry in have:
+            skipped.append({"person_id": cp, "name": party, "reason": "documents for this party already held"})
+            continue
+        if len(picks) >= cap:
+            skipped.append({"person_id": cp, "name": party, "reason": f"over the unit budget ({cap} units available)"})
+            continue
+        picks.append({"rank": len(picks) + 1, "person_id": f"party:{cp}", "name": party, "title": "party (entity lead)",
+                      "status": "entity", "score": 0.0, "new_units": 1, "triage": None,
+                      "entries": [{"entry_id": entry, "voi": round(float(amount or 0), 2), "shared_with": [],
+                                   "why": [f"largest of {n} payment(s) to {party}: who controls this party's payment account?"],
+                                   "primary_rule": "ENTITY_SWEEP"}]})
+    ids = sorted({p["entries"][0]["entry_id"] for p in picks})
+    plan_id = "plan-" + hashlib.sha256(f"{dataset}|sweep|{','.join(ids)}".encode()).hexdigest()[:16]
+    plan = Plan(plan_id, dataset, len(ids), budget, spent, budget - spent - len(ids), picks, skipped, ids,
+                note=f"entity sweep, dry run: nothing has been requested. Execute with POST /docs/{dataset}/plans/{plan_id}/execute?confirm=true")
+    with db.write() as con:
+        con.execute(f"DELETE FROM {APP_SCHEMA}.doc_plans WHERE plan_id = ? AND executed_at IS NULL", [plan_id])
+        if not con.execute(f"SELECT count(*) FROM {APP_SCHEMA}.doc_plans WHERE plan_id = ?", [plan_id]).fetchone()[0]:
+            con.execute(f"INSERT INTO {APP_SCHEMA}.doc_plans VALUES (?, ?, ?, ?, ?, current_timestamp, NULL, NULL)",
+                        [plan_id, dataset, ids, len(ids), json.dumps(asdict(plan))])
+    return plan

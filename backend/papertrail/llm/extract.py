@@ -72,7 +72,7 @@ def _from_model(model: JsonModel, path: Path, content_type: str, filename: str, 
 
 
 def extract_document(settings: Settings, db: Database, dataset: str, document_id: str,
-                     model: JsonModel | None = None) -> dict:
+                     model: JsonModel | None = None, use_model: bool = True) -> dict:
     """Facts for one document (cached). Returns {status, tier, facts}."""
     _ddl(db)
     with db.connect() as con:
@@ -88,6 +88,12 @@ def extract_document(settings: Settings, db: Database, dataset: str, document_id
     path, ctype, filename, sha, tids = Path(row[0]), row[1] or "", row[2] or "", row[3], row[4]
     facts = extract_in_code(path, ctype, filename)
     tier, model_name, status = 0, "", "ok"
+    if (facts is None or facts.get("needs_model")) and not use_model:
+        facts = facts or {"doc_type": Path(filename).stem.split("-")[0], "title": "", "fields": {}, "tables": [],
+                          "ids": {}, "amounts": [], "text": ""}
+        facts["unread_reason"] = "rules-only run: no model"
+        facts.pop("needs_model", None)
+        return {"status": "unread", "tier": 0, "facts": facts, "cached": False}   # not stored: a later model run reads it
     if facts is None or facts.get("needs_model"):
         try:
             facts = _from_model(model or GeminiModel(settings, db, dataset), path, ctype, filename,
@@ -108,13 +114,14 @@ def extract_document(settings: Settings, db: Database, dataset: str, document_id
     return {"status": status, "tier": tier, "facts": facts, "cached": False}
 
 
-def extract_all(settings: Settings, db: Database, dataset: str, model: JsonModel | None = None) -> dict:
+def extract_all(settings: Settings, db: Database, dataset: str, model: JsonModel | None = None,
+                use_model: bool = True) -> dict:
     with db.connect() as con:
         ids = [r[0] for r in con.execute(f"""SELECT document_id FROM {APP_SCHEMA}.documents
                                              WHERE dataset = ? AND local_path IS NOT NULL ORDER BY 1""", [dataset]).fetchall()]
     counts: dict[str, int] = {}
     for d in ids:
-        r = extract_document(settings, db, dataset, d, model)
+        r = extract_document(settings, db, dataset, d, model, use_model)
         k = f"tier{r['tier']}_{r['status']}" + ("_cached" if r.get("cached") else "")
         counts[k] = counts.get(k, 0) + 1
     return {"documents": len(ids), "by_tier": counts}

@@ -29,18 +29,26 @@ def _case(db, dataset="acme", person="U1001", name="Mia Example"):
                                            "text": "journal_voucher: Approval route = override"}]}
     from papertrail.cases.judge import _ddl
     _ddl(db)
+    with db.connect() as con:      # cite real ledger entries: accusations only ever cite entries that exist
+        try:
+            real = [r[0] for r in con.execute(f"SELECT entry_id FROM {dataset}._entries ORDER BY 1 LIMIT 2").fetchall()]
+        except Exception:
+            real = []
+    if len(real) == 2:
+        case = json.loads(json.dumps(case).replace('"E1"', json.dumps(real[0])).replace('"E2"', json.dumps(real[1])))
+    e1 = case["findings"][0]["entry_id"]
     with db.write() as con:
         con.execute(f"INSERT INTO {APP_SCHEMA}.cases VALUES (?, ?, ?, 'knowing', 0.9, 'knowing', NULL, '', ?, current_timestamp)",
                     [dataset, person, name, json.dumps(case)])
-        con.execute(f"""INSERT INTO {APP_SCHEMA}.documents VALUES (?, 'D1', ['E1'], 'jv.html', 'text/html', 10, 'x',
-                        '/api/acme/documents/D1', '/tmp/x', true, current_timestamp)""", [dataset])
+        con.execute(f"""INSERT INTO {APP_SCHEMA}.documents VALUES (?, 'D1', [?], 'jv.html', 'text/html', 10, 'x',
+                        '/api/acme/documents/D1', '/tmp/x', true, current_timestamp)""", [dataset, e1])
     return case
 
 
 def test_draft_template_reasoning_and_evidence(planted, settings, db):  # noqa: F811
-    _case(db)
+    c = _case(db)
     d = acc.create_draft(settings, db, "acme", "U1001", use_model=False)
-    assert d["status"] == "draft" and d["transaction_ids"][0] == "E1" and d["document_ids"] == ["D1"]
+    assert d["status"] == "draft" and d["transaction_ids"][0] == c["findings"][0]["entry_id"] and d["document_ids"] == ["D1"]
     assert 50 <= len(d["reasoning"]) <= 4000 and "Ana Pruef" in d["reasoning"] and d["reasoning_source"].startswith("template")
 
 
@@ -106,3 +114,19 @@ def test_final_review_route_rejects_non_ui(settings, db):
         assert bad.status_code == 400 and "dashboard" in bad.json()["detail"]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_reasoning_leads_with_document_scheme_and_excludes_cleared_signal():
+    case = {"name": "Cal N.", "title": "manager", "cleared_nearby": [],
+            "tier0": {"key_findings": [0], "reasons": ["documents show the person redirected a supplier's payments",
+                                                       "an HR action (e.g. resignation withdrawn) explains the pay after the final pay"]},
+            "signals": [{"rule_id": "PAY_AFTER_LEAVING", "role": "approver", "weight": 1.0, "contribution": 1.0,
+                         "family": "payroll", "entry_ids": ["P1", "P2"], "explanation": "X was paid after leaving"}],
+            "findings": [{"kind": "redirected_payee", "strength": "strong", "entry_id": "C1", "document_id": "D1",
+                          "doc_type": "change", "text": "the person changed Acme's account to A-1", "related_entries": ["PAY9", "REF-1"]},
+                         {"kind": "explained", "strength": "strong", "entry_id": "P1", "document_id": "D2", "doc_type": "hr", "text": "withdrawn"}]}
+    assert acc._support_signals(case) == [] and acc._cleared_signals(case) == case["signals"]
+    r = acc.template_reasoning(case, ["C1", "PAY9"], ["D1"])
+    assert r.index("changed Acme") < r.index("Considered and excluded") and "payments to that account: PAY9" in r
+    assert "REF-1" not in r and "Why knowing: documents show the person redirected" in r
+    assert "explains the pay" not in r.split("Considered and excluded")[0]

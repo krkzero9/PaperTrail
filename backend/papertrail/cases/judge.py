@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from papertrail.cases.evidence import PersonIndex, findings_for
 from papertrail.config import Settings, require_dataset
@@ -47,11 +47,19 @@ JUDGE_SCHEMA = {
 }
 
 BYPASS_KINDS = {"override", "self_control", "concealment"}
+DOC_SIGNAL_KINDS = {"redirected_payee", "purchase_sod", "owns_party", "paid_to_insider"}    # dataset-wide document signals (evidence.party_control_findings)
 # roles where the person only received money or is only related by name: never "handled" the entry
 PASSIVE_ROLE = re.compile(r"(?i)payee|paid_after|recipient|beneficiar|shares|surname|declared|related|uninvolved")
 # signal families that mean money left to a party that should not be paid (fictitious / shell / duplicate)
 LEAVING = re.compile(r"(?i)\b(left|leaver|leaving|final pay|terminat\w*|after (their )?(exit|departure))\b")
 MONEY_OUT_FAMILIES = {"shell_payee", "duplicate", "benefit", "ghost", "related_party"}
+# rules whose hit means "paid after leaving": identified by rule id, not by wording (LEAVING is the fallback
+# for rules added later that do not declare it)
+LEAVING_RULES = {"PAY_AFTER_LEAVING"}
+
+
+def _is_leaving(sig: dict) -> bool:
+    return sig.get("rule_id") in LEAVING_RULES or bool(LEAVING.search(sig.get("explanation", "")) and sig.get("family") == "payroll")
 
 
 @dataclass
@@ -60,56 +68,174 @@ class Verdict:
     confidence: float
     reasons: list[str]
     key_findings: list[int]
+    # the evidence bar: the same code checks that decide the verdict, for the auditor to see (required ones block)
+    checks: list[dict] = field(default_factory=list)
 
 
-def tier0_verdict(suspect: dict, findings: list[dict]) -> Verdict:
+@dataclass
+class CaseContext:
+    """Ledger facts about the suspect's entries that change what a document finding means (all generic):
+    own_pay    entries the ledger itself pays TO this person as an employee (payroll, expense claims: the entry
+               carries their employee number). The person is the expected payee there, so their own name, bank
+               account or address on those documents is a reimbursement, not a benefit.
+    delegated  entries dated inside a delegation register row naming this person as the delegate: an
+               'override' route on them is documented authority, not a bypass."""
+    own_pay: frozenset = frozenset()
+    delegated: frozenset = frozenset()
+
+
+def tier0_verdict(suspect: dict, findings: list[dict], ctx: CaseContext | None = None) -> Verdict:
+    ctx = ctx or CaseContext()
     active = [s for s in suspect["signals"] if s["weight"] >= 0.5 and not PASSIVE_ROLE.search(s["role"])]
     own_entries = {e for s in active for e in s["entry_ids"]}
     money_out_entries = {e for s in active if s.get("family") in MONEY_OUT_FAMILIES for e in s["entry_ids"]}
     strong = [(i, f) for i, f in enumerate(findings) if f["strength"] == "strong"]
-    bypass = [(i, f) for i, f in strong if f["kind"] in BYPASS_KINDS or f["kind"] == "alteration"]
+    # the approval step was within documented authority: what is left is a segregation-of-duties issue, which
+    # without a benefit or improper payee is a process failure (same rule as any bypass without benefit)
+    excused = [(i, f) for i, f in strong if f["kind"] in ("override", "self_control") and f["entry_id"] in ctx.delegated]
+    bypass = [(i, f) for i, f in strong if (f["kind"] in BYPASS_KINDS or f["kind"] == "alteration")
+              and (i, f) not in excused and f["entry_id"] not in ctx.own_pay]
     bypass_entries = {f["entry_id"] for _, f in bypass}
     keyed = [(i, f) for i, f in enumerate(findings) if f["kind"] == "keyed_account"]
-    benefit = [(i, f) for i, f in strong if f["kind"] == "benefit"]
+    reimbursed = [(i, f) for i, f in enumerate(findings) if f["kind"] == "benefit" and f["entry_id"] in ctx.own_pay]
+    benefit = [(i, f) for i, f in strong if f["kind"] == "benefit" and f["entry_id"] not in ctx.own_pay]
+    # a payee sharing the person's surname is a related-party benefit when that payee should not be paid
+    # (not in the supplier master / shell / duplicate signal) on an entry the person handled themself
+    # a payee who only SHARES the surname is a lead, not a benefit: common surnames coincide (practice: a
+    # machine operator with an accountant's surname; server: not established). It counts only when another
+    # document ties them (relative/contact record, same address or bank account -> those are strong findings)
+    surname_only = [(i, f) for i, f in enumerate(findings) if f["kind"] == "benefit" and f["strength"] == "medium"]
     # benefit counts as knowing when the person themself processed/approved the entry, or bypassed a control on it
     benefit_knowing = [(i, f) for i, f in benefit if f["entry_id"] in own_entries or f["entry_id"] in bypass_entries]
     # a bypass is knowing when money left on that entry to a party the person set up or that should not be paid
-    scheme = [(i, f) for i, f in bypass if f["entry_id"] in ({k["entry_id"] for _, k in keyed} | money_out_entries)
+    # ... unless the documents show the money went to the genuine party's own master-data account and nothing
+    # personal (keyed account, benefit) sits on that entry: then the bypass is a control failure, not a scheme
+    genuine = {f["entry_id"] for f in findings if f["kind"] == "genuine_payee"}
+    personal = {k["entry_id"] for _, k in keyed} | {f["entry_id"] for _, f in benefit}
+    cleared_bypass = genuine - personal
+    scheme = [(i, f) for i, f in bypass if (f["entry_id"] in ({k["entry_id"] for _, k in keyed} | money_out_entries)
               or f["kind"] == "alteration"
-              or (f["kind"] == "concealment" and f["entry_id"] in own_entries)]
+              or (f["kind"] == "concealment" and f["entry_id"] in own_entries))
+              and f["entry_id"] not in cleared_bypass]
     # a "had not left" document only contradicts signals that claim the person had left
-    leaving_entries = {e for s in suspect["signals"] if LEAVING.search(s["explanation"]) for e in s["entry_ids"]}
+    # and only for the person the record is about (the leaver), never to clear whoever approved the pay
+    leaving_entries = {e for s in suspect["signals"] if _is_leaving(s)
+                       and PASSIVE_ROLE.search(s["role"]) for e in s["entry_ids"]}
     contradicted = {f["entry_id"] for f in findings if f["kind"] == "contradiction"} & leaving_entries
+    # an HR action that undoes the leaving explains the pay for everyone on those entries (leaver and approver)
+    explained = {f["entry_id"] for f in findings if f["kind"] == "explained"}
+    explained_leaving = {e for s in suspect["signals"] if _is_leaving(s)
+                         and explained & set(s["entry_ids"]) for e in s["entry_ids"]}
+    contradicted |= explained_leaving
     benefit_knowing = [(i, f) for i, f in benefit_knowing if f["entry_id"] not in contradicted]
-    signals = suspect["independent_signals"]
+    scheme = [(i, f) for i, f in scheme if f["entry_id"] not in explained_leaving]
+    # a duplicate / altered document that was later voided or reversed is a corrected error, not concealment
+    corrected = {f["entry_id"] for f in findings if f["kind"] == "corrected"}
+    corrected_hits = [(i, f) for i, f in scheme if f["kind"] in ("concealment", "alteration") and f["entry_id"] in corrected]
+    scheme = [x for x in scheme if x not in corrected_hits]
+    # entity-first (documents across the dataset): a party's payment account changed by the person to an account
+    # held by someone else, while the same person ordered from / confirmed receipt for that party, is the scheme
+    redirected = [(i, f) for i, f in strong if f["kind"] == "redirected_payee"]
+    scheme += redirected
+    # the person (or a relative) is in the registry of a party they also order from / approve for: a scheme
+    owned = [(i, f) for i, f in strong if f["kind"] == "owns_party"]
+    scheme += owned
+    # an account held by a relative / at the person's home receives company money that is NOT the person's own
+    # expense or pay: personal benefit. Own reimbursements paid to a household account stay a lead only.
+    insider_pay = [(i, f) for i, f in enumerate(findings) if f["kind"] == "paid_to_insider"]
+    insider_benefit = [(i, f) for i, f in insider_pay
+                       if not ({f["entry_id"], *f.get("related_entries", [])} - {None}) <= set(ctx.own_pay)]
+    benefit_knowing += [(i, f) for i, f in insider_benefit if (i, f) not in benefit_knowing]
+    # document data signals are independent of the ledger ones: each distinct kind counts once
+    doc_signal_kinds = {f["kind"] for f in findings if f["kind"] in DOC_SIGNAL_KINDS and f["strength"] in ("strong", "medium")}
+    signals = suspect["independent_signals"] + len(doc_signal_kinds)
     reasons: list[str] = []
+    if cleared_bypass and any(f["entry_id"] in cleared_bypass for _, f in bypass):
+        reasons.append("the payment on the bypassed entry went to the genuine party's own master-data account: "
+                       "a control failure, no diversion")
+    if corrected_hits:
+        reasons.append(f"{len(corrected_hits)} duplicate/altered document finding(s) were later voided or reversed: "
+                       "an error that was corrected, not concealment")
+    if redirected:
+        reasons.append("documents show the person redirected a supplier's payments to an account held by someone else "
+                       "and controlled purchasing for that supplier")
+    if owned:
+        reasons.append("the person or a relative is listed in the registry of a party they also act for")
+    if insider_pay and not insider_benefit:
+        reasons.append("the person's own expense/pay goes to a relative's or household account: a lead, not a benefit")
+    if doc_signal_kinds:
+        reasons.append(f"document signals counted: {', '.join(sorted(doc_signal_kinds))}")
     if scheme:
         reasons.append(f"documents show the person bypassing a control on a payment they set up ({len(scheme)} finding(s))")
     elif bypass:
         reasons.append(f"documents show a control bypass ({len(bypass)}) but no benefit or improper payee: "
                        "may be a process failure")
+    if surname_only and not benefit:
+        reasons.append("a payee shares the person's surname, but no document shows they are related: not counted as benefit")
     if benefit_knowing:
         reasons.append("documents show the money went to the person or a relative on an entry they handled")
     elif benefit:
         reasons.append("the person received money, but did not handle those entries themself (or a document contradicts it)")
+    if explained_leaving:
+        reasons.append("an HR action (e.g. resignation withdrawn, rehire) explains the pay after the final pay")
     if contradicted:
         reasons.append("a document contradicts a data signal")
+    if excused:
+        reasons.append(f"{len(excused)} override/self-approval finding(s) fall inside a documented delegation to the person: authority, not a bypass")
+    if reimbursed:
+        reasons.append("the person was paid on their own expense/payroll entries: an expected reimbursement, not a benefit")
     docs_confirm = bool(scheme or benefit_knowing)
-    enough_signals = signals >= 2 or (signals >= 1 and (benefit_knowing or len(scheme) >= 2))
+    enough_signals = signals >= 2      # accuracy rule (a): two independent data signals, no exceptions
     key = [i for i, _ in (scheme + benefit_knowing + keyed)][:8]
+    # a look-alike is a case whose only confirming evidence is explained away; an explained payroll signal does
+    # not clear an independent scheme the documents still show
+    lookalike = bool(contradicted or explained_leaving) and not docs_confirm
+    checks = [
+        {"id": "pattern", "label": "Ledger or document pattern on records the person handled",
+         "ok": bool(active or doc_signal_kinds), "required": True},
+        {"id": "two_signals", "label": f"Two independent data signals ({signals} found)", "ok": enough_signals, "required": True},
+        {"id": "document", "label": "A document shows knowing involvement (bypass on a payment they set up, alteration, "
+                                    "concealment, or personal benefit)", "ok": docs_confirm, "required": True},
+        {"id": "not_lookalike", "label": "Not an innocent look-alike (no document explains or contradicts it)",
+         "ok": not lookalike, "required": True},
+        {"id": "personal_link", "label": "Personal link to the money (the person or a relative benefits)",
+         "ok": bool(benefit_knowing), "required": False},
+    ]
+
+    def V(verdict: str, conf: float, why: list[str], keys: list[int]) -> Verdict:
+        return Verdict(verdict, conf, why, keys, checks)
+
     if docs_confirm and enough_signals:
         conf = 0.55 + 0.1 * min(signals, 3) + (0.1 if bypass and benefit_knowing else 0) + 0.05 * min(len(key), 3)
-        return Verdict("knowing", round(min(conf, 0.95), 2), reasons, key)
+        return V("knowing", round(min(conf, 0.95), 2), reasons, key)
     if docs_confirm:
         reasons.append(f"only {signals} independent data signal(s); the rules need two")
-        return Verdict("unclear", 0.45, reasons, key)
+        return V("unclear", 0.45, reasons, key)
     if bypass:
-        return Verdict("unclear", 0.4, reasons, [i for i, _ in bypass][:8])
+        return V("unclear", 0.4, reasons, [i for i, _ in bypass][:8])
     if contradicted or (benefit and not active):
-        return Verdict("innocent", 0.6, reasons or ["only appears as payee or processor"],
+        return V("innocent", 0.6, reasons or ["only appears as payee or processor"],
                        [i for i, f in enumerate(findings) if f["kind"] == "contradiction" and f["entry_id"] in contradicted])
     reasons.append("no document confirms knowing involvement (missing paperwork alone is not fraud)")
-    return Verdict("unclear", 0.3 if signals else 0.15, reasons, [])
+    return V("unclear", 0.3 if signals else 0.15, reasons, [])
+
+
+def case_context(db: Database, dataset: str, person_id: str, entry_ids: list[str]) -> CaseContext:
+    if not entry_ids:
+        return CaseContext()
+    with db.connect() as con:
+        tables = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables WHERE table_schema = ?",
+                                            [dataset]).fetchall()}
+        own = {r[0] for r in con.execute(
+            f"""SELECT e.entry_id FROM {dataset}._entries e JOIN {dataset}._staff s ON s.employee_no = e.employee_no
+                WHERE s.person_id = ? AND list_contains(?, e.entry_id)""", [person_id, entry_ids]).fetchall()}
+        dele = set()
+        if "_delegations" in tables:
+            dele = {r[0] for r in con.execute(
+                f"""SELECT DISTINCT e.entry_id FROM {dataset}._entries e JOIN {dataset}._delegations d
+                      ON d.to_id = ? AND e.entry_date BETWEEN d.valid_from AND coalesce(d.valid_to, DATE '9999-12-31')
+                    WHERE list_contains(?, e.entry_id)""", [person_id, entry_ids]).fetchall()}
+    return CaseContext(frozenset(own), frozenset(dele))
 
 
 def compact_summary(suspect: dict, findings: list[dict], max_findings: int = 14) -> dict:
@@ -144,17 +270,24 @@ def build_cases(settings: Settings, db: Database, dataset: str, model: JsonModel
         sus = [json.loads(r[0]) for r in con.execute(
             f"SELECT payload_json FROM {APP_SCHEMA}.suspects WHERE dataset = ? ORDER BY rank", [dataset]).fetchall()]
     idx = PersonIndex(db, dataset)
+    from papertrail.cases.evidence import party_control_findings
+    party = party_control_findings(db, dataset, idx)      # entity-first, dataset-wide, 0 units
     m = model or (GeminiModel(settings, db, dataset) if use_model else None)
+    known = {s["person_id"] for s in sus}
+    for pid_ in sorted(set(party) - known):
+        if any(f["strength"] == "strong" or f["kind"] in DOC_SIGNAL_KINDS for f in party[pid_]):
+            sus.append({"person_id": pid_, "name": idx.by_id.get(pid_, pid_), "title": "", "rank": 900,
+                        "score": 0.0, "status": "entity", "signals": [], "independent_signals": 0, "benefit": []})
     cases = []
     for s in sus:
         if people and s["person_id"] not in people:
             continue
         entries = sorted({e for g in s["signals"] for e in g["entry_ids"]} | {e for b in s["benefit"] for e in b["entry_ids"]})
-        ev = findings_for(db, dataset, s["person_id"], s["name"], entries, idx)
-        if not ev["documents"]:
+        ev = findings_for(db, dataset, s["person_id"], s["name"], entries, idx, party_findings=party)
+        if not ev["documents"] and not ev["findings"]:
             continue
         findings = ev["findings"]
-        t0 = tier0_verdict(s, findings)
+        t0 = tier0_verdict(s, findings, case_context(db, dataset, s["person_id"], entries))
         summary = compact_summary(s, findings)
         model_out, model_name, tier_used = None, "", 0
         if m is not None and findings:
@@ -164,7 +297,7 @@ def build_cases(settings: Settings, db: Database, dataset: str, model: JsonModel
                                     case=s["person_id"])
                 model_out, model_name, tier_used = r.data, r.model, 2
                 if (r.data.get("confidence", 0) < settings.llm.judge_escalate_below
-                        or r.data.get("verdict") != t0.verdict):
+                        or (settings.llm.escalate_on_disagreement and r.data.get("verdict") != t0.verdict)):
                     try:
                         r3 = m.generate_json(tier=settings.llm.escalation_tier, step="judge_escalated", system=JUDGE_SYSTEM,
                                              prompt=prompt, schema=JUDGE_SCHEMA, case=s["person_id"])
@@ -186,7 +319,7 @@ def build_cases(settings: Settings, db: Database, dataset: str, model: JsonModel
         case = {"person_id": s["person_id"], "name": s["name"], "title": s["title"], "rank": s["rank"],
                 "score": s["score"], "status": s["status"], "verdict": verdict, "confidence": conf,
                 "tier0": {"verdict": t0.verdict, "confidence": t0.confidence, "reasons": t0.reasons,
-                          "key_findings": t0.key_findings},
+                          "key_findings": t0.key_findings, "checks": t0.checks},
                 "model": {"tier": tier_used, "name": model_name, "output": model_out},
                 "signals": s["signals"], "independent_signals": s["independent_signals"], "benefit": s["benefit"],
                 "cleared_nearby": s.get("cleared_nearby", []), "also_involved": s.get("also_involved", []),

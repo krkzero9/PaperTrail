@@ -36,6 +36,8 @@ _APP_DDL = [
         duration_ms INTEGER,
         idempotency_key VARCHAR,
         error VARCHAR)""",
+    # which AUDIT_TOKEN made the call (sha256 prefix, not the secret): units are metered per token/team
+    f"ALTER TABLE {APP_SCHEMA}.api_calls ADD COLUMN IF NOT EXISTS token_fp VARCHAR",
     # which tables each ingest produced
     f"""CREATE TABLE IF NOT EXISTS {APP_SCHEMA}.ingest_tables (
         dataset VARCHAR,
